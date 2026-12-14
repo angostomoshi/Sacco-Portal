@@ -3,6 +3,7 @@
 // ApplyLoan.js
 import React, { useState, useEffect } from 'react';
 import Alert from './Alert';
+const { calculateInstantLoanRepayment } = require('../lib/instant-loan-calculation');
 
 function ApplyLoan() {
   const [memberData, setMemberData] = useState(null);
@@ -12,6 +13,7 @@ function ApplyLoan() {
   const [payMode, setPayMode] = useState('');
   const [totalAmount, setTotalAmount] = useState('');
   const [monthlyDeduction, setMonthlyDeduction] = useState('');
+  const [hybridCheckoffAmount, setHybridCheckoffAmount] = useState('');
   const [showResults, setShowResults] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitMessage, setSubmitMessage] = useState('');
@@ -27,7 +29,7 @@ function ApplyLoan() {
   const MAX_AMOUNT = 50000;
   const MAX_PERIOD = 6;
   const EMERGENCY_MIN_AMOUNT = 1000;
-  const EMERGENCY_MAX_AMOUNT = 5000;
+  const EMERGENCY_MAX_AMOUNT = 20000;
   const EMERGENCY_MIN_CHARGE = 100;
   const EMERGENCY_LIMIT_SAVINGS_RATE = 10;
   const EMERGENCY_MONTHLY_RATE = 10;
@@ -177,12 +179,9 @@ function ApplyLoan() {
     }
 
     if (amount && months && months > 0) {
-      const interest = amount * (INTEREST_RATE / 100) * months;
-      const total = amount + interest;
-      const monthly = total / months;
-
-      setTotalAmount(total.toFixed(2));
-      setMonthlyDeduction(monthly.toFixed(2));
+      const calculation = calculateInstantLoanRepayment(amount, months, INTEREST_RATE);
+      setTotalAmount(String(calculation.totalAmount));
+      setMonthlyDeduction(String(calculation.monthlyRepayment));
       setShowResults(true);
     } else {
       setShowResults(false);
@@ -194,6 +193,23 @@ function ApplyLoan() {
   useEffect(() => {
     calculateLoan();
   }, [loanAmount, period, productType, emergencyDays]);
+
+  useEffect(() => {
+    if (productType === 'instant' && payMode === 'hybrid' && Number(monthlyDeduction) > 0) {
+      const monthly = Number(monthlyDeduction);
+      setHybridCheckoffAmount(String(Math.ceil(monthly / 2)));
+    } else if (payMode !== 'hybrid' || productType !== 'instant') {
+      setHybridCheckoffAmount('');
+    }
+  }, [monthlyDeduction, payMode, productType]);
+
+  const monthlyInstallment = Number(monthlyDeduction) || 0;
+  const hybridCheckoff = Number(hybridCheckoffAmount);
+  const hybridOffline = monthlyInstallment - hybridCheckoff;
+  const instantRoundingAdjustment = productType === 'instant' && Number(period) > 0
+    ? Math.round((monthlyInstallment * Number(period)
+      - (Number(loanAmount) + (Number(loanAmount) * (INTEREST_RATE / 100) * Number(period)))) * 100) / 100
+    : 0;
 
   const validateLoan = () => {
     const amount = parseFloat(loanAmount);
@@ -265,6 +281,23 @@ function ApplyLoan() {
       return false;
     }
 
+    if (payMode === 'hybrid') {
+      const checkoffCents = Math.round(hybridCheckoff * 100);
+      const installmentCents = Math.round(monthlyInstallment * 100);
+      if (checkoffCents > installmentCents) {
+        setSubmitMessage('Amount exceeds repayment');
+        setSubmitMessageType('error');
+        return false;
+      }
+      if (hybridCheckoffAmount === '' || !Number.isFinite(hybridCheckoff)
+          || !Number.isInteger(hybridCheckoff)
+          || checkoffCents <= 0 || checkoffCents === installmentCents) {
+        setSubmitMessage('Hybrid repayment requires positive whole-shilling amounts for both Check-off and Offline.');
+        setSubmitMessageType('error');
+        return false;
+      }
+    }
+
     return true;
   };
 
@@ -302,7 +335,9 @@ function ApplyLoan() {
 
         const result = await response.json();
         if (!response.ok) {
-          throw new Error(result.message || 'We could not submit the Emergency Advance right now.');
+          const error = new Error(result.message || 'We could not submit the Emergency Advance right now.');
+          error.code = result.code;
+          throw error;
         }
 
         setSubmitMessage(`Emergency Advance accepted. Loan number: ${result.loanNumber || result.loanNo || 'Processing'}. M-Pesa disbursement confirmation is pending.`);
@@ -321,14 +356,26 @@ function ApplyLoan() {
       } catch (err) {
         console.error('Error submitting emergency advance:', err);
         setSubmitMessage(err.message || 'We could not submit the Emergency Advance right now. Please try again.');
-        setSubmitMessageType('error');
+        setSubmitMessageType(err.code === 'EMERGENCY_ADVANCE_LIMIT_EXCEEDED' ? 'warning' : 'error');
       } finally {
         setSubmitting(false);
       }
       return;
     }
 
-    const interestAmount = parseFloat(loanAmount) * (INTEREST_RATE / 100) * parseFloat(period);
+    const loanCalculation = calculateInstantLoanRepayment(parseFloat(loanAmount), parseFloat(period), INTEREST_RATE);
+    const interestAmount = loanCalculation.totalInterest;
+    const monthlyPayment = loanCalculation.monthlyRepayment;
+    const checkoffPortion = payMode === 'checkoff'
+      ? monthlyPayment
+      : payMode === 'hybrid'
+        ? Math.round(hybridCheckoff * 100) / 100
+        : 0;
+    const offlinePortion = payMode === 'offline'
+      ? monthlyPayment
+      : payMode === 'hybrid'
+        ? Math.round(hybridOffline * 100) / 100
+        : 0;
 
     const loanApplication = {
       memberNo: memberNumber,
@@ -339,12 +386,14 @@ function ApplyLoan() {
       lpurpose: 'METRO SACCO INSTANT LOAN',
       payMode: payMode,
       wstation: formatPayMode(payMode),
+      exp: checkoffPortion,
+      pincome: offlinePortion,
       loanAmount: parseFloat(loanAmount),
       periodMonths: parseFloat(period),
       interestRate: INTEREST_RATE,
       interestAmount: interestAmount,
-      totalAmount: parseFloat(totalAmount),
-      monthlyDeduction: parseFloat(monthlyDeduction),
+      totalAmount: loanCalculation.totalAmount,
+      monthlyDeduction: monthlyPayment,
       applicationDate: new Date().toISOString(),
       status: 'Pending'
     };
@@ -431,6 +480,8 @@ function ApplyLoan() {
     if (!value) return '0';
     return parseFloat(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
+
+  const formatWholeCurrency = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
 
   if (loading) {
     return (
@@ -596,7 +647,7 @@ function ApplyLoan() {
                   </>
                 ) : (
                   <>
-                    <strong>Instant Loan Terms:</strong> Minimum KES 1,000 | Maximum KES 50,000 | Maximum repayment period 6 months | Interest rate 4.5% per month | For higher amounts, please contact the Sacco office
+                    <strong>Instant Loan Terms:</strong> Minimum KES 1,000 | Maximum KES {MAX_AMOUNT.toLocaleString()} | Maximum repayment period 6 months | Interest rate 4.5% per month | For higher amounts, please contact the Sacco office
                   </>
                 )}
               </div>
@@ -606,15 +657,21 @@ function ApplyLoan() {
               <div className="results-section">
                 <div className="results-row">
                   <div className="result-item">
-                    <label>{productType === 'emergency' ? 'Total Repayable' : 'Total Amount'}</label>
+                    <label>Total Repayable</label>
                     <div className="result-value">
-                      KES {formatCurrency(totalAmount)}
+                      KES {formatWholeCurrency(totalAmount)}
                     </div>
                   </div>
                   <div className="result-item">
-                    <label>{productType === 'emergency' ? 'Advance Charge' : 'Monthly Deduction'}</label>
+                    <label>{productType === 'emergency'
+                      ? 'Advance Charge'
+                      : payMode === 'checkoff'
+                        ? 'Monthly Check-off'
+                        : payMode === 'offline'
+                          ? 'Monthly Offline'
+                          : 'Monthly Repayment'}</label>
                     <div className="result-value">
-                      KES {formatCurrency(monthlyDeduction)}
+                      KES {formatWholeCurrency(monthlyDeduction)}
                     </div>
                   </div>
                 </div>
@@ -622,16 +679,56 @@ function ApplyLoan() {
                   <small>
                     {productType === 'emergency'
                       ? `Calculation: ${formatCurrency(loanAmount)} + max(${formatCurrency(loanAmount)} x ${emergencyDays}/30 x ${EMERGENCY_MONTHLY_RATE}%, KES ${formatCurrency(EMERGENCY_MIN_CHARGE)}) = KES ${formatCurrency(totalAmount)}`
-                      : `Calculation: ${formatCurrency(loanAmount)} + (${formatCurrency(loanAmount)} x ${INTEREST_RATE}% x ${period}) = KES ${formatCurrency(totalAmount)}`}
+                      : `Interest is calculated at ${INTEREST_RATE}% per month. Monthly installments are rounded up to whole shillings; the rounding adjustment is KES ${formatCurrency(instantRoundingAdjustment)}. Total payable: KES ${formatWholeCurrency(totalAmount)}.`}
                   </small>
                 </div>
               </div>
             )}
 
+            {productType === 'instant' && payMode === 'hybrid' && showResults && (
+              <div className="hybrid-split-panel">
+                <div className="hybrid-split-heading">Choose your monthly repayment split</div>
+                <p>Set the Check-off amount for each monthly installment. Offline will automatically cover the rest.</p>
+                <div className="hybrid-split-fields">
+                  <div className="calculator-field">
+                    <label htmlFor="hybrid-checkoff">Monthly Check-off (KES)</label>
+                    <input
+                      id="hybrid-checkoff"
+                      className="calculator-input"
+                      type="number"
+                      min="1"
+                      max={Math.max(monthlyInstallment - 1, 0)}
+                      step="1"
+                      value={hybridCheckoffAmount}
+                      onChange={(event) => setHybridCheckoffAmount(event.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="calculator-field">
+                    <label htmlFor="hybrid-offline">Monthly Offline (KES)</label>
+                    <input
+                      id="hybrid-offline"
+                      className="calculator-input hybrid-offline-input"
+                      type="text"
+                      value={hybridOffline >= 0 ? String(hybridOffline) : 'Amount exceeds repayment'}
+                      readOnly
+                    />
+                  </div>
+                </div>
+                <small>
+                  The monthly amounts must be whole shillings and total KES {formatWholeCurrency(monthlyInstallment)}. Your selected split applies to each month.
+                </small>
+              </div>
+            )}
+
             {submitMessage && (
               <Alert
-                type={submitMessageType === 'success' ? 'success' : 'error'}
-                title={submitMessageType === 'success' ? 'Application received' : 'Please review your application'}
+                type={submitMessageType === 'success' ? 'success' : submitMessageType === 'warning' ? 'warning' : 'error'}
+                title={submitMessageType === 'success'
+                  ? 'Application received'
+                  : submitMessageType === 'warning'
+                    ? 'Amount is above your eligible limit'
+                    : 'Please review your application'}
                 className="submit-message"
               >
                 {submitMessage}
@@ -708,6 +805,12 @@ function ApplyLoan() {
         .results-section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid #e2e8f0; }
         .results-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2rem; }
         .result-value { font-size: 1.5rem; font-weight: 700; color: ${brandColor}; padding: 0.5rem 0; border-bottom: 2px solid #e2e8f0; }
+        .hybrid-split-panel { margin-top: 1rem; padding: 1rem; border: 1px solid #bfe7eb; border-radius: 10px; background: #f5fcfd; }
+        .hybrid-split-heading { color: #164e63; font-size: 0.95rem; font-weight: 700; }
+        .hybrid-split-panel p { margin: 0.35rem 0 0.9rem; color: #475569; font-size: 0.8rem; line-height: 1.5; }
+        .hybrid-split-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+        .hybrid-split-panel small { display: block; margin-top: 0.75rem; color: #475569; line-height: 1.5; }
+        .hybrid-offline-input { background: #eef2f7; color: #334155; }
         .submit-btn { width: 100%; margin-top: 1.5rem; padding: 0.875rem; background: ${brandColor}; color: white; border: none; border-radius: 8px; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
         .submit-btn:hover:not(:disabled) { background: #008a9a; }
         .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -729,6 +832,7 @@ function ApplyLoan() {
           .calculator-row.emergency-row { grid-template-columns: 1fr; }
           .member-info-row { grid-template-columns: 1fr; }
           .results-row { grid-template-columns: 1fr; }
+          .hybrid-split-fields { grid-template-columns: 1fr; }
           .receipt-grid { grid-template-columns: 1fr; }
         }
       `}</style>

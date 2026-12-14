@@ -84,13 +84,22 @@ test('STK status reconciliation lets member deposit Sacco receipt trigger post a
   assert.equal(result, true);
   assert.ok(!queries.some(q => q.sql.includes('INSERT INTO ac_wdeposit_payable')));
   const firstUpdate = queries.find(q => q.sql.includes("SET status = 'success'"));
-  assert.ok(firstUpdate.sql.includes("purpose IN ('loan_repayment', 'member_deposit')"));
+  assert.ok(firstUpdate.sql.includes("purpose IN ('loan_repayment', 'member_deposit', 'withdrawable_deposit', 'savings')"));
   assert.ok(firstUpdate.sql.includes('mpesa_receipt_no = $4'));
   assert.ok(!/\breceipt_no\s*=\s*\$4/.test(firstUpdate.sql));
   assert.ok(queries.some(q => q.sql.includes('receipted = true') && q.sql.includes('ledger_posted = true')));
   assert.equal(queries.at(-1).sql, 'COMMIT');
   assert.ok(released);
   assert.ok(receiptQueued);
+});
+
+test('STK reconciliation leaves withdrawable deposit receipt generation to the database trigger', async () => {
+  const { result, queries } = await invoke({ purpose: 'withdrawable_deposit' });
+  assert.equal(result, true);
+  const firstUpdate = queries.find(q => q.sql.includes("SET status = 'success'"));
+  assert.ok(firstUpdate.sql.includes("purpose IN ('loan_repayment', 'member_deposit', 'withdrawable_deposit', 'savings')"));
+  assert.ok(!/\breceipt_no\s*=\s*\$4/.test(firstUpdate.sql));
+  assert.ok(!queries.some(q => q.sql.includes('INSERT INTO ac_wdeposit_payable')));
 });
 
 test('STK status reconciliation records failed callback-log rows without ledger posting', async () => {

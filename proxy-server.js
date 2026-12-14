@@ -11,6 +11,10 @@ const PDFDocument = require('pdfkit');
 const nodemailer = require('nodemailer');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const { resolveInstantLoanPaymentSplit } = require('./lib/instant-loan-payment-split');
+const { calculateInstantLoanRepayment } = require('./src/lib/instant-loan-calculation');
+const INSTANT_LOAN_MAX_AMOUNT = 50000;
+const INSTANT_LOAN_APPLICATION_MODE = 'Manual';
 
 const app = express();
 const port = 3023;
@@ -525,7 +529,7 @@ Metro Sacco`,
 // ============================================
 // LOAN APPLICATION EMAIL NOTIFICATIONS
 // ============================================
-async function sendLoanApplicationEmails({ memberNo, memberName, loanNo, amount, period, repayment, total, payMode }) {
+async function sendLoanApplicationEmails({ memberNo, memberName, loanNo, amount, period, repayment, total, payMode, exp = 0, pincome = 0, applicationMode = INSTANT_LOAN_APPLICATION_MODE }) {
   console.log(`\n?? [LOAN EMAIL] Sending loan application notifications for: ${memberNo}`);
 
   try {
@@ -579,6 +583,10 @@ async function sendLoanApplicationEmails({ memberNo, memberName, loanNo, amount,
           `---------------------------------`,
           `Loan Number   : ${loanNo}`,
           `Member No     : ${memberNo}`,
+          `Pay Mode      : ${payMode || 'N/A'}`,
+          `Application Mode: ${applicationMode}`,
+          `Monthly Check-off: KES ${formatKES(exp)}`,
+          `Monthly Offline : KES ${formatKES(pincome)}`,
           `Amount Applied: KES ${formatKES(amount)}`,
           `Period        : ${period} Month(s)`,
           `Monthly Rep.  : KES ${formatKES(repayment)}`,
@@ -611,6 +619,9 @@ async function sendLoanApplicationEmails({ memberNo, memberName, loanNo, amount,
                   <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Loan Number</td>   <td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${loanNo}</td></tr>
                   <tr style="background:#f9fafb"><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Member No</td>     <td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${memberNo}</td></tr>
                   <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Pay Mode</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${payMode || 'N/A'}</td></tr>
+                  <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Application Mode</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${applicationMode}</td></tr>
+                  <tr style="background:#f9fafb"><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Monthly Check-off</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(exp)}</td></tr>
+                  <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Monthly Offline</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(pincome)}</td></tr>
                   <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Amount Applied</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(amount)}</td></tr>
                   <tr style="background:#f9fafb"><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Period</td>        <td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${period} Month(s)</td></tr>
                   <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Monthly Repay.</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(repayment)}</td></tr>
@@ -649,6 +660,9 @@ async function sendLoanApplicationEmails({ memberNo, memberName, loanNo, amount,
         `Member No     : ${memberNo}`,
         `Member Name   : ${applicantName}`,
         `Pay Mode      : ${payMode || 'N/A'}`,
+        `Application Mode: ${applicationMode}`,
+        `Monthly Check-off: KES ${formatKES(exp)}`,
+        `Monthly Offline : KES ${formatKES(pincome)}`,
         `Amount Applied: KES ${formatKES(amount)}`,
         `Period        : ${period} Month(s)`,
         `Monthly Rep.  : KES ${formatKES(repayment)}`,
@@ -682,6 +696,9 @@ async function sendLoanApplicationEmails({ memberNo, memberName, loanNo, amount,
                 <tr style="background:#f9fafb"><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Member No</td>     <td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${memberNo}</td></tr>
                 <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Member Name</td>   <td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${applicantName}</td></tr>
                 <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Pay Mode</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${payMode || 'N/A'}</td></tr>
+                <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Application Mode</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${applicationMode}</td></tr>
+                <tr style="background:#f9fafb"><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Monthly Check-off</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(exp)}</td></tr>
+                <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Monthly Offline</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(pincome)}</td></tr>
                 <tr style="background:#f9fafb"><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Amount Applied</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(amount)}</td></tr>
                 <tr><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Period</td>        <td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">${period} Month(s)</td></tr>
                 <tr style="background:#f9fafb"><td style="padding:8px 14px;border:1px solid #e5e7eb;color:#6b7280">Monthly Repay.</td><td style="padding:8px 14px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(repayment)}</td></tr>
@@ -711,7 +728,7 @@ async function sendLoanApplicationEmails({ memberNo, memberName, loanNo, amount,
 // ============================================
 async function generatePaymentReceiptPdfBuffer({
   organisationName, memberName, memberNo, purpose, accountReference,
-  amount, mpesaReceiptNo, transactionDate, newBalance,
+  amount, mpesaReceiptNo, saccoReceiptNo, transactionDate, newBalance,
 }) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: 50, size: 'A4' });
@@ -733,6 +750,7 @@ async function generatePaymentReceiptPdfBuffer({
       ['Member No', memberNo],
       ['Payment For', purposeLabel],
       ['Account Reference', accountReference],
+      ...(saccoReceiptNo ? [['Sacco Receipt No', saccoReceiptNo]] : []),
       ['M-Pesa Receipt No', mpesaReceiptNo || 'N/A'],
       ['Date/Time', transactionDate ? new Date(transactionDate).toLocaleString('en-GB') : new Date().toLocaleString('en-GB')],
       ['Amount Paid (KES)', formatKES(amount)],
@@ -755,18 +773,19 @@ async function generatePaymentReceiptPdfBuffer({
   });
 }
 
-async function sendPaymentReceiptEmail({ recipientEmail, recipientName, memberNo, purpose, accountReference, amount, mpesaReceiptNo, pdfBuffer }) {
+async function sendPaymentReceiptEmail({ recipientEmail, recipientName, memberNo, purpose, accountReference, amount, mpesaReceiptNo, saccoReceiptNo, pdfBuffer }) {
   const formatKES = (val) => Number(val || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const purposeLabel = getMpesaPurposeLabel(purpose).toLowerCase();
 
   return sendWithSmtpFallback({
     to: recipientEmail,
-    subject: `Metro Sacco – M-Pesa Payment Receipt (${mpesaReceiptNo || accountReference})`,
-    text: `Dear ${recipientName || 'Member'},\n\nWe have received your M-Pesa ${purposeLabel} of KES ${formatKES(amount)} (Receipt ${mpesaReceiptNo}). A copy of your receipt is attached.\n\nMetro Sacco`,
+    subject: `Metro Sacco – M-Pesa Payment Receipt (${saccoReceiptNo || mpesaReceiptNo || accountReference})`,
+    text: `Dear ${recipientName || 'Member'},\n\nWe have received your M-Pesa ${purposeLabel} of KES ${formatKES(amount)}.${saccoReceiptNo ? ` Sacco receipt: ${saccoReceiptNo}.` : ''} M-Pesa reference: ${mpesaReceiptNo || 'N/A'}. A copy of your receipt is attached.\n\nMetro Sacco`,
     html: `
       <div style="font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;">
         <p>Dear ${recipientName || 'Member'},</p>
-        <p>We have received your M-Pesa ${purposeLabel} of <strong>KES ${formatKES(amount)}</strong> (Receipt <strong>${mpesaReceiptNo}</strong>).</p>
+        <p>We have received your M-Pesa ${purposeLabel} of <strong>KES ${formatKES(amount)}</strong>.</p>
+        ${saccoReceiptNo ? `<p>Sacco receipt: <strong>${saccoReceiptNo}</strong><br/>M-Pesa reference: <strong>${mpesaReceiptNo || 'N/A'}</strong></p>` : `<p>M-Pesa receipt: <strong>${mpesaReceiptNo || 'N/A'}</strong></p>`}
         <p>A copy of your receipt is attached to this email.</p>
         <p>Metro Sacco</p>
       </div>
@@ -821,6 +840,7 @@ async function sendPaymentReceipt({ checkoutRequestId }) {
     accountReference: txn.account_reference,
     amount: txn.amount,
     mpesaReceiptNo: txn.mpesa_receipt_no,
+    saccoReceiptNo: txn.receipt_no && txn.receipt_no !== 'N/A' ? txn.receipt_no : null,
     transactionDate: txn.transaction_date,
     newBalance,
   });
@@ -834,6 +854,7 @@ async function sendPaymentReceipt({ checkoutRequestId }) {
       accountReference: txn.account_reference,
       amount: txn.amount,
       mpesaReceiptNo: txn.mpesa_receipt_no,
+      saccoReceiptNo: txn.receipt_no && txn.receipt_no !== 'N/A' ? txn.receipt_no : null,
       pdfBuffer,
     });
   }
@@ -1054,17 +1075,44 @@ app.use('/api/v1', async (req, res, next) => {
       }
 
       // Snapshot original frontend loan fields BEFORE remapping
-      const originalLoanBody = req.path === '/loan/apply' ? { ...req.body } : null;
+      let originalLoanBody = req.path === '/loan/apply' ? { ...req.body } : null;
 
       if (req.path === '/loan/apply') {
+        const amount = Number(req.body.loanAmount || 0);
+        const period = Number(req.body.periodMonths || 0);
+        if (!amount || amount <= 0 || !Number.isInteger(period) || period < 1 || period > 6) {
+          return res.status(400).json({ message: 'Enter a valid loan amount and a repayment period from 1 to 6 months.' });
+        }
+        const calculation = calculateInstantLoanRepayment(amount, period, 4.5);
+        const paymentSplit = resolveInstantLoanPaymentSplit(
+          req.body.wstation || req.body.payMode || 'N/A',
+          calculation.monthlyRepayment,
+          req.body.exp,
+          req.body.pincome
+        );
+        if (!paymentSplit.valid) {
+          return res.status(400).json({ message: paymentSplit.message, code: 'INVALID_INSTANT_LOAN_PAYMENT_SPLIT' });
+        }
+        originalLoanBody = {
+          ...originalLoanBody,
+          interestAmount: calculation.totalInterest,
+          totalAmount: calculation.totalAmount,
+          monthlyDeduction: calculation.monthlyRepayment,
+          exp: paymentSplit.exp,
+          pincome: paymentSplit.pincome,
+        };
         springBody = {
           memNo: req.body.memberNo,
           memberName: req.body.memberName,
-          amount: req.body.loanAmount,
-          period: req.body.periodMonths,
-          repayment: req.body.monthlyDeduction,
-          total: req.body.totalAmount,
-          interest: req.body.interestAmount,
+          amount,
+          period,
+          repayment: calculation.monthlyRepayment,
+          total: calculation.totalAmount,
+          interest: calculation.totalInterest,
+          wstation: paymentSplit.payMode,
+          exp: paymentSplit.exp,
+          pincome: paymentSplit.pincome,
+          applMode: req.body.applicationMode || INSTANT_LOAN_APPLICATION_MODE,
           loanType: 'METRO SACCO INSTANT LOAN',
           loanPurpose: 'METRO SACCO INSTANT LOAN',
           purpose: 'METRO SACCO INSTANT LOAN',
@@ -1106,6 +1154,9 @@ app.use('/api/v1', async (req, res, next) => {
             repayment: originalLoanBody.monthlyDeduction,
             total:     originalLoanBody.totalAmount,
             payMode:   originalLoanBody.wstation || originalLoanBody.payMode,
+            exp:       originalLoanBody.exp,
+            pincome:   originalLoanBody.pincome,
+            applicationMode: originalLoanBody.applicationMode || INSTANT_LOAN_APPLICATION_MODE,
           });
         });
         console.log(`   ?? Email notifications queued for loan application`);
@@ -2126,6 +2177,8 @@ app.post('/api/v1/loan/apply', async (req, res) => {
     periodMonths,
     payMode,
     wstation,
+    exp,
+    pincome,
   } = req.body || {};
 
   const INSTANT_LOAN_INTEREST_RATE = 4.5; // % flat, per month
@@ -2136,16 +2189,16 @@ app.post('/api/v1/loan/apply', async (req, res) => {
   // period — client-submitted figures are never trusted, since a stale or
   // tampered value would otherwise be written straight to the ledger.
   const interest = INSTANT_LOAN_INTEREST_RATE;
-  const totalInterest = Math.round(amount * (INSTANT_LOAN_INTEREST_RATE / 100) * period * 100) / 100;
-  const total = Math.round((amount + totalInterest) * 100) / 100;
-  const repayment = period > 0 ? Math.round((total / period) * 100) / 100 : 0;
+  const calculation = Number.isFinite(amount) && amount > 0 && Number.isInteger(period) && period > 0
+    ? calculateInstantLoanRepayment(amount, period, INSTANT_LOAN_INTEREST_RATE)
+    : { totalInterest: 0, totalAmount: 0, monthlyRepayment: 0, roundingAdjustment: 0 };
+  const totalInterest = calculation.totalInterest;
+  const total = calculation.totalAmount;
+  const repayment = calculation.monthlyRepayment;
   const normalizedMemberNo = String(memberNo || '').trim();
   const rawPayMode = String(wstation || payMode || 'N/A').trim() || 'N/A';
-  const normalizedPayMode = rawPayMode.toLowerCase() === 'checkoff'
-    ? 'Check off'
-    : rawPayMode === 'N/A'
-      ? 'N/A'
-      : rawPayMode.charAt(0).toUpperCase() + rawPayMode.slice(1).toLowerCase();
+  const paymentSplit = resolveInstantLoanPaymentSplit(rawPayMode, repayment, exp, pincome);
+  const normalizedPayMode = paymentSplit.payMode;
 
   console.log(`\nðŸ“ [LOCAL] Registering instant loan in pb_saccoloan for: ${normalizedMemberNo}`);
 
@@ -2153,8 +2206,8 @@ app.post('/api/v1/loan/apply', async (req, res) => {
     return res.status(400).json({ message: 'Member number is required.' });
   }
 
-  if (!amount || amount <= 0 || !period || period <= 0) {
-    return res.status(400).json({ message: 'Valid loan amount and period are required.' });
+  if (!amount || amount <= 0 || !Number.isInteger(period) || period < 1 || period > 6) {
+    return res.status(400).json({ message: 'Enter a valid loan amount and a repayment period from 1 to 6 months.' });
   }
 
   if (amount < 1000) {
@@ -2192,7 +2245,7 @@ app.post('/api/v1/loan/apply', async (req, res) => {
       maximumFractionDigits: 2,
     });
 
-    const instantLoanCap = 50000;
+    const instantLoanCap = INSTANT_LOAN_MAX_AMOUNT;
     const minimumShareCapital = 10000;
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
@@ -2205,11 +2258,11 @@ app.post('/api/v1/loan/apply', async (req, res) => {
       });
     }
 
-    if (period > 6) {
+    if (!paymentSplit.valid) {
       await client.query('ROLLBACK');
       return res.status(400).json({
-        message: 'Instant loans can only be repaid over a maximum of 6 months.',
-        code: 'INSTANT_LOAN_PERIOD_EXCEEDED',
+        message: paymentSplit.message,
+        code: 'INVALID_INSTANT_LOAN_PAYMENT_SPLIT',
       });
     }
 
@@ -2345,12 +2398,15 @@ app.post('/api/v1/loan/apply', async (req, res) => {
          sms_sent,
          sms_processed,
          wstation,
+         exp,
+         pincome,
+         appl_mode,
          security
        )
        VALUES (
          $1, $2, NULL, $3, $4, $5, $6,
          'METRO SACCO INSTANT LOAN', 'monthly', $7, $8, $9, $10, $11, $12, $11, $13,
-         'centre', $7, true, false, false, false, $14, 'Shares'
+         'centre', $7, true, false, false, false, $14, $15, $16, $17, 'Shares'
        )
        RETURNING id`,
       [
@@ -2368,6 +2424,9 @@ app.post('/api/v1/loan/apply', async (req, res) => {
         interest,
         total,
         normalizedPayMode,
+        paymentSplit.exp,
+        paymentSplit.pincome,
+        INSTANT_LOAN_APPLICATION_MODE,
       ]
     );
 
@@ -2390,6 +2449,9 @@ app.post('/api/v1/loan/apply', async (req, res) => {
         repayment,
         total,
         payMode: normalizedPayMode,
+        exp: paymentSplit.exp,
+        pincome: paymentSplit.pincome,
+        applicationMode: INSTANT_LOAN_APPLICATION_MODE,
       });
     });
 
@@ -2416,7 +2478,7 @@ app.post('/api/v1/loan/apply', async (req, res) => {
 // ============================================
 const EMERGENCY_ADVANCE_PURPOSE = 'METRO SACCO EMERGENCY ADVANCE';
 const EMERGENCY_ADVANCE_MIN_AMOUNT = 1000;
-const EMERGENCY_ADVANCE_MAX_AMOUNT = 5000;
+const EMERGENCY_ADVANCE_MAX_AMOUNT = 20000;
 const EMERGENCY_ADVANCE_MIN_CHARGE = 100;
 const EMERGENCY_ADVANCE_LIMIT_SAVINGS_RATE = 10;
 const EMERGENCY_ADVANCE_ALLOWED_DAYS = [7, 14, 21, 30];
@@ -2675,7 +2737,8 @@ app.post('/api/v1/emergency-advance/apply', requireVerifiedProxyAuth, async (req
       await client.query('ROLLBACK');
       return res.status(403).json({
         success: false,
-        message: `Your Emergency Advance limit is KES ${formatKES(eligibleLimit)}, based on 10% of your savings balance.`,
+        code: 'EMERGENCY_ADVANCE_LIMIT_EXCEEDED',
+        message: `The amount entered is above your current Emergency Advance limit. Based on 10% of your savings balance, you can apply for up to KES ${eligibleLimit.toLocaleString('en-KE')}. Reduce the amount and try again. If you believe your savings balance is incorrect, please contact the Sacco office.`,
         eligibility: { savingsBalance, savingsBasedLimit, eligibleLimit, requestedAmount: amount },
       });
     }
@@ -3571,8 +3634,8 @@ app.post('/api/v1/mpesa/callback', async (req, res) => {
                result_desc = $3,
                mpesa_receipt_no = $4,
                tno = $1,
-               receipt_no = CASE WHEN purpose IN ('loan_repayment', 'member_deposit') THEN receipt_no ELSE $4 END,
-               receipted = CASE WHEN purpose IN ('loan_repayment', 'member_deposit') THEN receipted ELSE true END,
+               receipt_no = CASE WHEN purpose IN ('loan_repayment', 'member_deposit', 'withdrawable_deposit', 'savings') THEN receipt_no ELSE $4 END,
+               receipted = CASE WHEN purpose IN ('loan_repayment', 'member_deposit', 'withdrawable_deposit', 'savings') THEN receipted ELSE true END,
                transaction_date = now(),
                callback_raw = $5,
                updated_at = now()
@@ -3603,26 +3666,18 @@ app.post('/api/v1/mpesa/callback', async (req, res) => {
           }
           const postedAmount = paidAmount || Number(txn.amount);
 
-          // 20-25-010 = "M-Pesa Pay Bill(C2B)" in pb_activity, the Sacco's existing
-          // chart-of-accounts code for M-Pesa collections (already carries real
-          // YTD volume from other M-Pesa flows) — required (NOT NULL) on
-          // ac_wdeposit_payable and kept consistent on ac_debtors for reporting.
-          const MPESA_ACTIVITY_CODE = '20-25-010';
-
           if (txn.purpose === 'withdrawable_deposit' || txn.purpose === 'savings') {
-            await client.query(
-              `INSERT INTO ac_wdeposit_payable (activity_code, account_no, date, item, reference_no, receipt_no, credit, debit)
-               VALUES ($1, $2, now(), 'M-Pesa Deposit', $3, $4, $5, 0)`,
-              [MPESA_ACTIVITY_CODE, txn.account_reference, mpesaReceiptNo, mpesaReceiptNo, postedAmount]
-            );
+            // The database's rct_insert trigger generates the Sacco receipt (R…)
+            // and posts the matching ledger row on the pending -> success update.
+            // Preserve the M-Pesa reference separately in mpesa_receipt_no; do not
+            // write directly to ac_wdeposit_payable or overwrite receipt_no here.
             await client.query(
               `UPDATE pb_mpesa_transactions
-               SET receipt_no = $2,
-                   receipted = true,
+               SET receipted = true,
                    ledger_posted = true,
                    ledger_posted_at = now()
                WHERE id = $1`,
-              [txn.id, mpesaReceiptNo]
+              [txn.id]
             );
           } else {
             await client.query(
@@ -3787,8 +3842,8 @@ async function reconcileMpesaTransactionFromStkLog(checkoutRequestId, memberNo) 
              result_desc = $3,
              mpesa_receipt_no = $4,
              tno = $7,
-             receipt_no = CASE WHEN purpose IN ('loan_repayment', 'member_deposit') THEN receipt_no ELSE $4 END,
-             receipted = CASE WHEN purpose IN ('loan_repayment', 'member_deposit') THEN receipted ELSE true END,
+             receipt_no = CASE WHEN purpose IN ('loan_repayment', 'member_deposit', 'withdrawable_deposit', 'savings') THEN receipt_no ELSE $4 END,
+             receipted = CASE WHEN purpose IN ('loan_repayment', 'member_deposit', 'withdrawable_deposit', 'savings') THEN receipted ELSE true END,
              transaction_date = COALESCE(to_timestamp(NULLIF($5, ''), 'YYYYMMDDHH24MISS')::timestamp, now()),
              callback_raw = $6,
              updated_at = now()
@@ -3796,21 +3851,14 @@ async function reconcileMpesaTransactionFromStkLog(checkoutRequestId, memberNo) 
         [txn.id, resultCode, resultDesc, mpesaReceiptNo, callback.transaction_date, callbackRaw, checkoutRequestId]
       );
 
-      const MPESA_ACTIVITY_CODE = '20-25-010';
       if (txn.purpose === 'withdrawable_deposit' || txn.purpose === 'savings') {
         await client.query(
-          `INSERT INTO ac_wdeposit_payable (activity_code, account_no, date, item, reference_no, receipt_no, credit, debit)
-           VALUES ($1, $2, now(), 'M-Pesa Deposit', $3, $4, $5, 0)`,
-          [MPESA_ACTIVITY_CODE, txn.account_reference, mpesaReceiptNo, mpesaReceiptNo, paidAmount]
-        );
-        await client.query(
           `UPDATE pb_mpesa_transactions
-           SET receipt_no = $2,
-               receipted = true,
+           SET receipted = true,
                ledger_posted = true,
                ledger_posted_at = now()
            WHERE id = $1`,
-          [txn.id, mpesaReceiptNo]
+          [txn.id]
         );
       } else {
         await client.query(
@@ -3866,7 +3914,7 @@ app.get('/api/v1/mpesa/status/:checkoutRequestId', requireVerifiedProxyAuth, asy
     await reconcileMpesaTransactionFromStkLog(checkoutRequestId, req.auth.memberNo);
 
     const result = await dbPool.query(
-      `SELECT status, result_desc, mpesa_receipt_no, amount, purpose, account_reference,
+      `SELECT status, result_desc, mpesa_receipt_no, receipt_no, amount, purpose, account_reference,
               transaction_date, member_no, receipt_emailed
        FROM pb_mpesa_transactions
        WHERE checkout_request_id = $1
@@ -3884,6 +3932,7 @@ app.get('/api/v1/mpesa/status/:checkoutRequestId', requireVerifiedProxyAuth, asy
       status: txn.status,
       resultDesc: txn.result_desc,
       receiptNo: txn.mpesa_receipt_no,
+      saccoReceiptNo: txn.receipt_no && txn.receipt_no !== 'N/A' ? txn.receipt_no : null,
       amount: Number(txn.amount),
       purpose: txn.purpose,
       accountReference: txn.account_reference,
@@ -3906,22 +3955,24 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
     periodMonths,
     payMode,
     wstation,
+    exp,
+    pincome,
   } = req.body || {};
 
   const INSTANT_LOAN_INTEREST_RATE = 4.5;
   const amount = Number(loanAmount || 0);
   const period = Number(periodMonths || 0);
   const interest = INSTANT_LOAN_INTEREST_RATE;
-  const totalInterest = Math.round(amount * (INSTANT_LOAN_INTEREST_RATE / 100) * period * 100) / 100;
-  const total = Math.round((amount + totalInterest) * 100) / 100;
-  const repayment = period > 0 ? Math.round((total / period) * 100) / 100 : 0;
+  const calculation = Number.isFinite(amount) && amount > 0 && Number.isInteger(period) && period > 0
+    ? calculateInstantLoanRepayment(amount, period, INSTANT_LOAN_INTEREST_RATE)
+    : { totalInterest: 0, totalAmount: 0, monthlyRepayment: 0, roundingAdjustment: 0 };
+  const totalInterest = calculation.totalInterest;
+  const total = calculation.totalAmount;
+  const repayment = calculation.monthlyRepayment;
   const normalizedMemberNo = String(memberNo || '').trim();
   const rawPayMode = String(wstation || payMode || 'N/A').trim() || 'N/A';
-  const normalizedPayMode = rawPayMode.toLowerCase() === 'checkoff'
-    ? 'Check off'
-    : rawPayMode === 'N/A'
-      ? 'N/A'
-      : rawPayMode.charAt(0).toUpperCase() + rawPayMode.slice(1).toLowerCase();
+  const paymentSplit = resolveInstantLoanPaymentSplit(rawPayMode, repayment, exp, pincome);
+  const normalizedPayMode = paymentSplit.payMode;
 
   console.log(`\n?? [LOCAL] Dry-running instant loan for: ${normalizedMemberNo}`);
 
@@ -3929,8 +3980,8 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Member number is required.' });
   }
 
-  if (!amount || amount <= 0 || !period || period <= 0) {
-    return res.status(400).json({ success: false, message: 'Valid loan amount and period are required.' });
+  if (!amount || amount <= 0 || !Number.isInteger(period) || period < 1 || period > 6) {
+    return res.status(400).json({ success: false, message: 'Enter a valid loan amount and a repayment period from 1 to 6 months.' });
   }
 
   const formatKES = (value) => Number(value || 0).toLocaleString('en-KE', {
@@ -3938,7 +3989,7 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
     maximumFractionDigits: 2,
   });
 
-  const instantLoanCap = 50000;
+  const instantLoanCap = INSTANT_LOAN_MAX_AMOUNT;
   const minimumShareCapital = 10000;
 
   if (amount < 1000) {
@@ -3953,11 +4004,11 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
     });
   }
 
-  if (period > 6) {
+  if (!paymentSplit.valid) {
     return res.status(400).json({
       success: false,
-      message: 'Instant loans can only be repaid over a maximum of 6 months.',
-      code: 'INSTANT_LOAN_PERIOD_EXCEEDED',
+      message: paymentSplit.message,
+      code: 'INVALID_INSTANT_LOAN_PAYMENT_SPLIT',
     });
   }
 
@@ -4086,6 +4137,8 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
       memberNo: normalizedMemberNo,
       memberName: member.holders_name,
       payMode: normalizedPayMode,
+      applicationMode: INSTANT_LOAN_APPLICATION_MODE,
+      paymentSplit: { exp: paymentSplit.exp, pincome: paymentSplit.pincome },
       calculation: {
         amount,
         periodMonths: period,
@@ -4093,6 +4146,7 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
         totalInterest,
         totalAmount: total,
         monthlyRepayment: repayment,
+        roundingAdjustment: calculation.roundingAdjustment,
       },
       dbPreview: {
         interest,

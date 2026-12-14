@@ -9,7 +9,11 @@ const start = source.indexOf('const EMERGENCY_ADVANCE_PURPOSE');
 const end = source.indexOf('function getEmergencyAdvanceMemberGroup', start);
 const context = {};
 
-vm.runInNewContext(`${source.slice(start, end)}; globalThis.calculate = calculateEmergencyAdvance;`, context);
+vm.runInNewContext(`${source.slice(start, end)}; globalThis.calculate = calculateEmergencyAdvance; globalThis.maximumAmount = EMERGENCY_ADVANCE_MAX_AMOUNT;`, context);
+
+test('Emergency Advance maximum principal is KES 20,000', () => {
+  assert.equal(context.maximumAmount, 20000);
+});
 
 test('Emergency Advance charge has a KES 100 minimum', () => {
   assert.deepEqual({ ...context.calculate(1000, 7) }, {
@@ -40,6 +44,17 @@ test('30-day Emergency Advance uses the full monthly charge', () => {
     proratedCharge: 500,
     minimumCharge: 100,
     total: 5500,
+    periodDays: 30,
+  });
+});
+
+test('KES 20,000 advance preserves the existing 10% monthly calculation', () => {
+  assert.deepEqual({ ...context.calculate(20000, 30) }, {
+    principal: 20000,
+    charge: 2000,
+    proratedCharge: 2000,
+    minimumCharge: 100,
+    total: 22000,
     periodDays: 30,
   });
 });

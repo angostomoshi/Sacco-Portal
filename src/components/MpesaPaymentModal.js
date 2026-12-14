@@ -345,6 +345,9 @@ const MpesaPaymentModal = ({
               </div>
               <div className="mpesa-receipt">
                 <div><span>M-Pesa receipt</span><strong>{receipt.receiptNo || 'Confirmed'}</strong></div>
+                {receipt.saccoReceiptNo && (
+                  <div><span>Sacco receipt</span><strong>{receipt.saccoReceiptNo}</strong></div>
+                )}
                 <div><span>{refLabel}</span><strong>{receipt.accountReference || accountReference}</strong></div>
                 <div><span>Payment type</span><strong>{purposeLabel}</strong></div>
                 <div><span>Confirmed</span><strong>{formatReceiptDate(receipt.transactionDate)}</strong></div>

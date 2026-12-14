@@ -11,6 +11,7 @@ RUN npm install --production
 # Copy the proxy server file
 COPY proxy-server.js ./
 COPY lib ./lib
+COPY src/lib ./src/lib
 
 # Expose the port the proxy server runs on
 EXPOSE 3023

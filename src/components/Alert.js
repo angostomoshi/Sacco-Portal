@@ -23,7 +23,7 @@ const Alert = ({ type = 'info', title, children, actionLabel, onAction, classNam
   const meta = alertMeta[type] || alertMeta.info;
 
   return (
-    <div className={`app-alert app-alert-${type} ${className}`} role={type === 'error' ? 'alert' : 'status'}>
+    <div className={`app-alert app-alert-${type} ${className}`} role={['error', 'warning'].includes(type) ? 'alert' : 'status'}>
       <div className="app-alert-icon">{meta.icon}</div>
       <div className="app-alert-content">
         <strong>{title || meta.title}</strong>

@@ -64,9 +64,19 @@ test('successful member deposit callback lets the Sacco receipt trigger post acc
   assert.equal(response.code, 200);
   assert.ok(!queries.some(q => q.sql.includes('INSERT INTO ac_wdeposit_payable')));
   const firstUpdate = queries.find(q => q.sql.includes('RETURNING id'));
-  assert.ok(firstUpdate.sql.includes("purpose IN ('loan_repayment', 'member_deposit')"));
+  assert.ok(firstUpdate.sql.includes("purpose IN ('loan_repayment', 'member_deposit', 'withdrawable_deposit', 'savings')"));
   assert.ok(firstUpdate.sql.includes('mpesa_receipt_no = $4'));
   assert.ok(!/\breceipt_no\s*=\s*\$4/.test(firstUpdate.sql));
+  assert.ok(queries.some(q => q.sql.includes('receipted = true') && q.sql.includes('ledger_posted = true')));
+});
+
+test('successful withdrawable deposit callback leaves Sacco receipt generation to the database trigger', async () => {
+  const { response, queries } = await invoke(valid, { purpose: 'withdrawable_deposit' });
+  assert.equal(response.code, 200);
+  const firstUpdate = queries.find(q => q.sql.includes('RETURNING id'));
+  assert.ok(firstUpdate.sql.includes("purpose IN ('loan_repayment', 'member_deposit', 'withdrawable_deposit', 'savings')"));
+  assert.ok(!/\breceipt_no\s*=\s*\$4/.test(firstUpdate.sql));
+  assert.ok(!queries.some(q => q.sql.includes('INSERT INTO ac_wdeposit_payable')));
   assert.ok(queries.some(q => q.sql.includes('receipted = true') && q.sql.includes('ledger_posted = true')));
 });
 
