@@ -11,7 +11,7 @@ const MemberProfile = () => {
   const [dividendPayable, setDividendPayable] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const brandColor = '#00a3b5';
+  const brandColor = '#27ae60';
 
   // Helper function to get auth headers
   const getAuthHeaders = () => {
@@ -220,7 +220,7 @@ const MemberProfile = () => {
             font-weight: 600;
           }
           .retry-btn:hover {
-            background: #008a9a;
+            background: #1e8e4a;
           }
         `}</style>
       </div>

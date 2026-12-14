@@ -18,7 +18,7 @@ function WithdrawableStmt() {
   const [mpesaAccount, setMpesaAccount] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   
-  const brandColor = '#00a3b5';
+  const brandColor = '#27ae60';
 
   const processWithdrawableData = (data) => {
     console.log('Raw API response:', JSON.stringify(data, null, 2));

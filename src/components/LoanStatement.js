@@ -21,7 +21,7 @@ function LoanStatement() {
   const [mpesaLoan, setMpesaLoan] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   
-  const brandColor = '#00a3b5';
+  const brandColor = '#27ae60';
 
   const normalizeMemberProfile = (profile) => {
     const member = profile?.data && typeof profile.data === 'object' ? profile.data : profile || {};

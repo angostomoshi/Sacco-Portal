@@ -23,7 +23,7 @@ function ApplyLoan() {
   const [emergencyDays, setEmergencyDays] = useState('7');
   const [emergencyReceipt, setEmergencyReceipt] = useState(null);
 
-  const brandColor = '#00a3b5';
+  const brandColor = '#27ae60';
   const INTEREST_RATE = 4.5;
   const MIN_AMOUNT = 1000;
   const MAX_AMOUNT = 50000;
@@ -812,7 +812,7 @@ function ApplyLoan() {
         .hybrid-split-panel small { display: block; margin-top: 0.75rem; color: #475569; line-height: 1.5; }
         .hybrid-offline-input { background: #eef2f7; color: #334155; }
         .submit-btn { width: 100%; margin-top: 1.5rem; padding: 0.875rem; background: ${brandColor}; color: white; border: none; border-radius: 8px; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
-        .submit-btn:hover:not(:disabled) { background: #008a9a; }
+        .submit-btn:hover:not(:disabled) { background: #1e8e4a; }
         .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
         .receipt-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48); display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 1000; }
         .receipt-modal { width: min(520px, 100%); background: #ffffff; border-radius: 12px; box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28); overflow: hidden; }

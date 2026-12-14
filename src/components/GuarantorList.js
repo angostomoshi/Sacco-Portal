@@ -12,7 +12,7 @@ function GuarantorList() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [headerData, setHeaderData] = useState(null);
-  const brandColor = '#00a3b5';
+  const brandColor = '#27ae60';
 
   // Process guarantor data from API response - updated to match exact backend structure
   const processGuarantorData = (data) => {
@@ -582,9 +582,9 @@ function GuarantorList() {
         }
 
         .download-btn:hover:not(:disabled) {
-          background: #008a9a;
+          background: #1e8e4a;
           transform: translateY(-2px);
-          box-shadow: 0 4px 12px rgba(0, 163, 181, 0.3);
+          box-shadow: 0 4px 12px rgba(39, 174, 96, 0.3);
         }
 
         .download-btn:disabled {

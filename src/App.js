@@ -10,7 +10,6 @@ import {
   FaUniversity,
   FaChartLine,
   FaWallet,
-  FaBars,
   FaChevronDown
 } from 'react-icons/fa';
 import Dashboard from './components/Dashboard';
@@ -28,7 +27,10 @@ import CreateAccount from './components/CreateAccount';
 import ChangePassword from './components/ChangePassword';
 import IdleWarningModal from './components/IdleWarningModal';
 import useIdleLogout from './hooks/useIdleLogout';
+import useSidebarState from './hooks/useSidebarState';
+import SidebarToggle from './components/SidebarToggle';
 import './App.css';
+import './SaccoPortalTheme.css';
 import logo from './log.png';
 
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -67,6 +69,8 @@ const isSessionExpired = () => {
 const Sidebar = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const location = useLocation();
+  const sidebarRef = useRef(null);
+  useEffect(() => { if (sidebarRef.current) sidebarRef.current.inert = !isOpen; }, [isOpen]);
 
   const menuItems = [
     { path: '/', label: 'Dashboard', icon: FaChartPie },
@@ -83,16 +87,16 @@ const Sidebar = ({ isOpen, onClose }) => {
 
   const handleNavigation = (path) => {
     navigate(path);
-    if (window.innerWidth <= 768) onClose();
+    if (window.innerWidth <= 1000) onClose();
   };
 
   return (
     <>
-      {isOpen && <div className="sidebar-overlay" onClick={onClose}></div>}
+      {isOpen && <button type="button" className="sidebar-overlay" aria-label="Close navigation" onClick={onClose} />}
 
-      <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
+      <aside id="member-navigation" ref={sidebarRef} aria-label="Member navigation" className={`sidebar ${isOpen ? 'open' : ''}`}>
         <div className="sidebar-header">
-          <img src={logo} alt="Sacco Logo" className="logo-image" />
+          <img src={logo} alt="Metropolitan Hospital Sacco" className="logo-image" />
           <p className="sidebar-kicker">Member Portal</p>
         </div>
 
@@ -104,10 +108,11 @@ const Sidebar = ({ isOpen, onClose }) => {
               type="button"
               key={item.path}
               className={`nav-item ${location.pathname === item.path ? 'active' : ''}`}
+              aria-current={location.pathname === item.path ? 'page' : undefined}
               onClick={() => handleNavigation(item.path)}
             >
               <span className="nav-icon"><Icon /></span>
-              <span>{item.label}</span>
+              <span className="nav-label">{item.label}</span>
             </button>
           );
           })}
@@ -117,27 +122,16 @@ const Sidebar = ({ isOpen, onClose }) => {
   );
 };
 
-const TopBar = ({ onMenuToggle }) => {
+const TopBar = ({ onMenuToggle, sidebarOpen }) => {
   const navigate = useNavigate();
-  const [currentTime, setCurrentTime] = useState('');
-  const [currentDate, setCurrentDate] = useState('');
+  const location = useLocation();
   const [userName, setUserName] = useState('');
   const [userInitials, setUserInitials] = useState('');
   const [accountNo, setAccountNo] = useState('');
-  const [holdersName, setHoldersName] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
 
   useEffect(() => {
-    const updateDateTime = () => {
-      const now = new Date();
-      setCurrentTime(now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
-      setCurrentDate(now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
-    };
-
-    updateDateTime();
-    const interval = setInterval(updateDateTime, 1000);
-
     const storedUserData = localStorage.getItem('userData');
     const storedUserName = localStorage.getItem('userName');
     const storedUserInitials = localStorage.getItem('userInitials');
@@ -152,21 +146,17 @@ const TopBar = ({ onMenuToggle }) => {
         const userData = JSON.parse(storedUserData);
         const name = userData.holdersName || userData.name || storedHoldersName || 'Member';
         const names = name.split(' ').filter(Boolean);
-        setHoldersName(name);
         setUserName(name);
         setUserInitials(names.map((part) => part[0]).join('').toUpperCase().substring(0, 2) || 'MB');
       } catch {
-        setHoldersName(storedHoldersName || storedUserName || 'Member');
         setUserName(storedUserName || 'Member');
         setUserInitials(storedUserInitials || 'MB');
       }
     } else {
-      setHoldersName(storedHoldersName || storedUserName || 'Member');
       setUserName(storedUserName || 'Member');
       setUserInitials(storedUserInitials || 'MB');
     }
 
-    return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
@@ -193,18 +183,6 @@ const TopBar = ({ onMenuToggle }) => {
     '/deposit': 'Deposit via M-Pesa'
   };
 
-  const getFirstName = () => {
-    if (holdersName && holdersName !== 'Member') return holdersName.split(' ')[0];
-    return accountNo ? `Member ${accountNo}` : 'Member';
-  };
-
-  const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
-  };
-
   const handleLogout = () => {
     clearSession();
     navigate('/login');
@@ -214,27 +192,14 @@ const TopBar = ({ onMenuToggle }) => {
   return (
     <header className="top-bar">
       <div className="top-bar-left">
-        <button className="mobile-menu-toggle" onClick={onMenuToggle} type="button" aria-label="Open menu">
-          <FaBars />
-        </button>
+        <SidebarToggle className="mobile-menu-toggle" open={sidebarOpen} controls="member-navigation" onClick={onMenuToggle} />
         <div>
-          <div className="page-title">{pageTitles[window.location.pathname] || 'Dashboard'}</div>
-          <div className="page-subtitle">
-            <span>Home</span>
-            <span>/</span>
-            <span>{pageTitles[window.location.pathname] || 'Dashboard'}</span>
-            <span className="greeting-divider">�</span>
-            <strong>{getGreeting()}, {getFirstName()}</strong>
-          </div>
+          <div className="page-title">{pageTitles[location.pathname] || 'Dashboard'}</div>
+          <div className="page-subtitle">Metropolitan Hospital Sacco · Member portal</div>
         </div>
       </div>
 
       <div className="header-right">
-
-        <div className="datetime" aria-label="Current date and time">
-          <div className="time">{currentTime}</div>
-          <div className="date">{currentDate}</div>
-        </div>
 
         <div className="user-menu" ref={menuRef}>
           <button
@@ -276,23 +241,15 @@ const TopBar = ({ onMenuToggle }) => {
 };
 
 const MainLayout = ({ children }) => {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  useEffect(() => {
-    const handleResize = () => {
-      if (window.innerWidth > 768) setSidebarOpen(false);
-    };
-
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
+  const [sidebarOpen, setSidebarOpen] = useSidebarState('sacco-member-sidebar', '.mobile-menu-toggle');
 
   return (
-    <div className="dashboard-container">
+    <div className={`dashboard-container ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
+      <a href="#portal-content" className="sacco-skip-link">Skip to content</a>
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="main-content">
-        <TopBar onMenuToggle={() => setSidebarOpen(!sidebarOpen)} />
-        <main className="content-wrapper">
+        <TopBar sidebarOpen={sidebarOpen} onMenuToggle={() => setSidebarOpen(!sidebarOpen)} />
+        <main id="portal-content" tabIndex={-1} className="content-wrapper">
           {children}
         </main>
       </div>

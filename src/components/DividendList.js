@@ -11,7 +11,7 @@ function DividendList() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [headerData, setHeaderData] = useState(null);
-  const brandColor = '#00a3b5';
+  const brandColor = '#27ae60';
 
   // Function to process dividend data from the API response
   const processDividendData = (data) => {
@@ -560,9 +560,9 @@ function DividendList() {
         }
 
         .download-btn:hover {
-          background: #008a9a;
+          background: #1e8e4a;
           transform: translateY(-2px);
-          box-shadow: 0 4px 12px rgba(0, 163, 181, 0.3);
+          box-shadow: 0 4px 12px rgba(39, 174, 96, 0.3);
         }
 
         .error-message {

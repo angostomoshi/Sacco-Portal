@@ -1,7 +1,8 @@
 // CreateAccount.js
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import logo from '../log.png';
+import SaccoAuthLayout from './SaccoAuthLayout';
+import { FaEye, FaEyeSlash } from 'react-icons/fa';
 import Alert from './Alert';
 
 const CreateAccount = () => {
@@ -19,6 +20,7 @@ const CreateAccount = () => {
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
   const [showOtpField, setShowOtpField] = useState(false);
+  const [showPasswords, setShowPasswords] = useState(false);
 
   const handleChange = (e) => {
     setFormData({
@@ -152,290 +154,64 @@ const CreateAccount = () => {
   };
 
   return (
-    <div className="login-container">
-      <div className="login-card">
-        <div className="login-logo-section">
-          <img src={logo} alt="Sacco Logo" className="login-logo-image" />
-        </div>
-        
-        <div className="login-header">
-          <h2>Create an Account</h2>
-          <p>Register as a new member</p>
-        </div>
-        
-        <div className="login-body">
-          {error && (
-            <Alert type="error" title="Account setup needs attention" className="auth-alert">
-              {error}
-            </Alert>
-          )}
-          
-          {success && (
-            <Alert type="success" title="Nice, that worked" className="auth-alert">
-              {success}
-            </Alert>
-          )}
-          
-          <form onSubmit={handleSignUp}>
-            <div className="form-group">
-              <label className="form-label required">Member Number</label>
-              <input
-                type="text"
-                name="memberNo"
-                className="form-control"
-                value={formData.memberNo}
-                onChange={handleChange}
-                placeholder="Enter your member number"
-                disabled={showOtpField}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label required">Mobile Number</label>
-              <input
-                type="tel"
-                name="mobileNo"
-                className="form-control"
-                value={formData.mobileNo}
-                onChange={handleChange}
-                placeholder="Enter your mobile number"
-                disabled={showOtpField}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label required">Email</label>
-              <input
-                type="email"
-                name="email"
-                className="form-control"
-                value={formData.email}
-                onChange={handleChange}
-                placeholder="Enter your email address"
-                disabled={showOtpField}
-              />
-            </div>
-
-            {!showOtpField ? (
-              <button 
-                type="button"
-                onClick={handleSendOtp}
-                className="login-btn"
-                disabled={loading}
-              >
-                {loading ? 'Sending...' : 'Send OTP'}
-              </button>
-            ) : (
-              <>
-                <div className="form-group">
-                  <label className="form-label required">OTP</label>
-                  <input
-                    type="text"
-                    name="otp"
-                    className="form-control"
-                    value={formData.otp}
-                    onChange={handleChange}
-                    placeholder="Enter OTP sent to your email"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label required">Password</label>
-                  <input
-                    type="password"
-                    name="password"
-                    className="form-control"
-                    value={formData.password}
-                    onChange={handleChange}
-                    placeholder="Create password"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label required">Confirm Password</label>
-                  <input
-                    type="password"
-                    name="confirmPassword"
-                    className="form-control"
-                    value={formData.confirmPassword}
-                    onChange={handleChange}
-                    placeholder="Confirm your password"
-                  />
-                </div>
-
-                <button 
-                  type="submit" 
-                  className="login-btn" 
-                  disabled={loading}
-                >
-                  {loading ? 'Creating...' : 'Sign Up'}
-                </button>
-              </>
-            )}
-          </form>
-          
-          <div className="login-links">
-            <span className="back-link" onClick={() => navigate('/login')}>← Back to Login</span>
-          </div>
-        </div>
+    <SaccoAuthLayout ariaLabel="Create member account">
+      <div className="sacco-auth-form-heading">
+        <p className="sacco-auth-eyebrow">Member registration</p>
+        <h2>Create an account</h2>
+        <p>Use your member number and registered contact details to verify your account.</p>
       </div>
 
-      <style>{`
-        .login-container {
-          display: flex;
-          justify-content: center;
-          align-items: center;
-          min-height: 100vh;
-          background: #00a3b5;
-          padding: 1rem;
-        }
+      {error && <Alert type="error" title="Account setup needs attention" className="auth-alert">{error}</Alert>}
+      {success && <Alert type="success" title="Account setup update" className="auth-alert">{success}</Alert>}
 
-        .login-card {
-          background: white;
-          border-radius: 16px;
-          box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
-          width: 100%;
-          max-width: 420px;
-          overflow: hidden;
-        }
+      <form className="sacco-auth-form" onSubmit={handleSignUp}>
+        <div className="sacco-auth-field">
+          <label htmlFor="register-member-number">Member number</label>
+          <input id="register-member-number" className="sacco-auth-control" type="text" name="memberNo" autoComplete="username" value={formData.memberNo} onChange={handleChange} placeholder="Enter your member number" disabled={showOtpField || loading} />
+        </div>
+        <div className="sacco-auth-field">
+          <label htmlFor="register-mobile">Mobile number</label>
+          <input id="register-mobile" className="sacco-auth-control" type="tel" name="mobileNo" autoComplete="tel" value={formData.mobileNo} onChange={handleChange} placeholder="Enter your registered mobile number" disabled={showOtpField || loading} />
+        </div>
+        <div className="sacco-auth-field">
+          <label htmlFor="register-email">Email address</label>
+          <input id="register-email" className="sacco-auth-control" type="email" name="email" autoComplete="email" value={formData.email} onChange={handleChange} placeholder="Enter your registered email address" disabled={showOtpField || loading} />
+        </div>
 
-        .login-logo-section {
-          display: flex;
-          justify-content: center;
-          align-items: center;
-          padding: 2rem 2rem 1rem 2rem;
-          background: white;
-        }
+        {!showOtpField ? (
+          <button type="button" onClick={handleSendOtp} className="sacco-auth-submit" disabled={loading}>
+            {loading ? 'Sending verification code...' : 'Send verification code'}
+          </button>
+        ) : (
+          <>
+            <div className="sacco-auth-field">
+              <label htmlFor="register-otp">Verification code</label>
+              <input id="register-otp" className="sacco-auth-control" type="text" name="otp" autoComplete="one-time-code" inputMode="numeric" value={formData.otp} onChange={handleChange} placeholder="Enter the code sent to you" disabled={loading} />
+            </div>
+            <div className="sacco-auth-field">
+              <label htmlFor="register-password">Create password</label>
+              <div className="sacco-auth-input-wrap sacco-auth-password-wrap">
+                <input id="register-password" className="sacco-auth-control" type={showPasswords ? 'text' : 'password'} name="password" autoComplete="new-password" value={formData.password} onChange={handleChange} placeholder="Create a password" disabled={loading} />
+                <button className="sacco-auth-password-toggle" type="button" aria-label={showPasswords ? 'Hide passwords' : 'Show passwords'} aria-pressed={showPasswords} onClick={() => setShowPasswords((visible) => !visible)} disabled={loading}>
+                  {showPasswords ? <FaEyeSlash aria-hidden="true" /> : <FaEye aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+            <div className="sacco-auth-field">
+              <label htmlFor="register-confirm-password">Confirm password</label>
+              <input id="register-confirm-password" className="sacco-auth-control" type={showPasswords ? 'text' : 'password'} name="confirmPassword" autoComplete="new-password" value={formData.confirmPassword} onChange={handleChange} placeholder="Enter your password again" disabled={loading} />
+            </div>
+            <button type="submit" className="sacco-auth-submit" disabled={loading}>
+              {loading ? 'Creating your account...' : 'Create account'}
+            </button>
+          </>
+        )}
+      </form>
 
-        .login-logo-image {
-          max-width: 120px;
-          height: auto;
-          object-fit: contain;
-        }
-
-        .login-header {
-          text-align: center;
-          padding: 1rem 2rem;
-          background: #00a3b5;
-        }
-
-        .login-header h2 {
-          font-size: 1.5rem;
-          color: white;
-          margin: 0 0 0.25rem 0;
-          font-weight: 600;
-        }
-
-        .login-header p {
-          font-size: 0.85rem;
-          color: white;
-          margin: 0;
-          opacity: 0.9;
-        }
-
-        .login-body {
-          padding: 2rem;
-        }
-
-        .form-group {
-          margin-bottom: 1.25rem;
-        }
-
-        .form-label {
-          display: block;
-          font-size: 0.75rem;
-          font-weight: 600;
-          text-transform: uppercase;
-          letter-spacing: 0.5px;
-          color: #4a5568;
-          margin-bottom: 0.5rem;
-        }
-
-        .form-label.required::after {
-          content: '*';
-          color: #e74c3c;
-          margin-left: 4px;
-        }
-
-        .form-control {
-          width: 100%;
-          padding: 0.75rem;
-          border: 1px solid #e2e8f0;
-          border-radius: 8px;
-          font-size: 0.875rem;
-          transition: all 0.2s;
-        }
-
-        .form-control:focus {
-          outline: none;
-          border-color: #00a3b5;
-          box-shadow: 0 0 0 3px rgba(0, 163, 181, 0.1);
-        }
-
-        .form-control:disabled {
-          background-color: #f7fafc;
-          color: #a0aec0;
-        }
-
-        .login-btn {
-          width: 100%;
-          padding: 0.75rem;
-          background: #00a3b5;
-          color: white;
-          border: none;
-          border-radius: 8px;
-          font-size: 0.875rem;
-          font-weight: 600;
-          cursor: pointer;
-        }
-
-        .login-btn:hover:not(:disabled) {
-          background: #008a9a;
-        }
-
-        .login-btn:disabled {
-          opacity: 0.6;
-          cursor: not-allowed;
-        }
-
-        .login-links {
-          display: flex;
-          justify-content: center;
-          margin-top: 1.5rem;
-          padding-top: 1rem;
-          border-top: 1px solid #e2e8f0;
-        }
-        
-        .back-link {
-          color: #00a3b5;
-          font-size: 0.8rem;
-          cursor: pointer;
-          font-weight: 500;
-        }
-        
-        .back-link:hover {
-          text-decoration: underline;
-        }
-
-        @media (max-width: 480px) {
-          .login-body {
-            padding: 1.5rem;
-          }
-          
-          .login-header {
-            padding: 1rem;
-          }
-          
-          .login-logo-section {
-            padding: 1.5rem 1.5rem 0.5rem 1.5rem;
-          }
-          
-          .login-logo-image {
-            max-width: 100px;
-          }
-        }
-      `}</style>
-    </div>
+      <div className="sacco-auth-links sacco-auth-back-link">
+        <button type="button" onClick={() => navigate('/login')} disabled={loading}>Back to sign-in</button>
+      </div>
+    </SaccoAuthLayout>
   );
 };
 

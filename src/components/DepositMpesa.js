@@ -388,7 +388,7 @@ function DepositMpesa() {
         }
 
         .deposit-mpesa-back svg { width: 14px; height: 14px; }
-        .deposit-mpesa-back:hover { color: var(--brand-dark, #087987); }
+        .deposit-mpesa-back:hover { color: var(--brand-dark, #1e8e4a); }
 
         .mpesa-brand-mark {
           --mpesa-green: #2ec66d;
@@ -641,7 +641,7 @@ function DepositMpesa() {
           display: flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 12px 24px rgba(0, 163, 181, 0.22);
+          box-shadow: 0 12px 24px rgba(39, 174, 96, 0.22);
         }
 
         .deposit-mpesa-card-icon svg { width: 20px; height: 20px; }
