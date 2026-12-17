@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS pb_mpesa_b2c_transactions (
   phone_no                   VARCHAR(15) NOT NULL,
   amount                     NUMERIC(14,2) NOT NULL,
   period_days                INTEGER NOT NULL DEFAULT 7,
+  period_months              INTEGER,
+  product_type               VARCHAR(30) NOT NULL DEFAULT 'emergency_advance',
   charge                     NUMERIC(14,2) NOT NULL DEFAULT 0,
   total_repayable            NUMERIC(14,2) NOT NULL,
   status                     VARCHAR(20) NOT NULL DEFAULT 'pending', -- pending|success|failed|timeout
@@ -35,6 +37,12 @@ CREATE INDEX IF NOT EXISTS idx_mpesa_b2c_status ON pb_mpesa_b2c_transactions(sta
 
 ALTER TABLE pb_mpesa_b2c_transactions
   ADD COLUMN IF NOT EXISTS period_days INTEGER NOT NULL DEFAULT 7;
+
+ALTER TABLE pb_mpesa_b2c_transactions
+  ADD COLUMN IF NOT EXISTS period_months INTEGER;
+
+ALTER TABLE pb_mpesa_b2c_transactions
+  ADD COLUMN IF NOT EXISTS product_type VARCHAR(30) NOT NULL DEFAULT 'emergency_advance';
 
 ALTER TABLE pb_mpesa_b2c_transactions
   ADD COLUMN IF NOT EXISTS receipt_emailed BOOLEAN NOT NULL DEFAULT false;

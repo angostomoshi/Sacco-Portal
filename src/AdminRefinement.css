@@ -1,0 +1,73 @@
+/* The administrator shell owns its viewport; the legacy member template does not. */
+body.sacco-admin-mode { display:block; padding:0; margin:0; min-height:100vh; background:#f3f6f8; }
+body.sacco-admin-mode #root { width:100%; max-width:none; margin:0; }
+.sacco-admin-shell { background:#f3f6f8; font-size:14px; }
+.sacco-admin-shell .sacco-admin-sidebar { width:232px; background:#0a2c48; border:0; }
+.sacco-admin-shell.sacco-admin-nav-open .sacco-admin-main { margin-left:232px; }
+.sacco-admin-brand { background:#fff; min-height:107px; padding:17px 20px 13px; gap:8px; }
+.sacco-admin-brand img { max-height:51px; width:167px; }
+.sacco-admin-brand>span { color:#526a74; font-size:9px; }
+.sacco-admin-sidebar nav { padding:18px 12px; gap:4px; }
+.sacco-admin-sidebar nav a { color:#d1dee7; font-size:13px; font-weight:550; min-height:43px; gap:11px; padding:11px 13px; }
+.sacco-admin-sidebar nav a svg { color:#9ab5c9; }
+.sacco-admin-sidebar nav a:hover { background:#163e5c; }
+.sacco-admin-sidebar nav a.selected { background:#e7f4eb; color:#14512f; box-shadow:inset 3px 0 #27ae60; }
+.sacco-admin-sidebar-footer { border-color:#24465f; padding:16px 22px; }
+.sacco-admin-sidebar-footer .sacco-admin-role { color:#bfd0dd; }.sacco-admin-sidebar-footer button { color:#f0bfc0; font-size:13px; }
+.sacco-admin-topbar { min-height:64px; padding:10px 26px; background:#fff; border-color:#dce5eb; }
+.sacco-admin-content { min-height:calc(100vh - 64px); padding:24px 26px 34px; }
+.sacco-admin-topbar-title>div strong { font-size:14px; }.sacco-admin-topbar-title>div span { font-size:11px; color:#546d7d; }
+.sacco-admin-identity strong { font-size:13px; }.sacco-admin-identity small { font-size:11px; color:#5c7381; }
+.sacco-admin-page-heading { align-items:center; gap:18px; margin:0 0 20px; }
+.sacco-admin-page-heading h1,.admin-overview-heading h1 { font-size:26px; line-height:1.2; letter-spacing:-.7px; margin:0 0 7px; }
+.sacco-admin-page-heading p:not(.sacco-admin-eyebrow),.admin-overview-description { font-size:13px; color:#526978; line-height:1.5; }
+.sacco-admin-page-heading .sacco-admin-eyebrow,.admin-overview-heading .admin-overview-eyebrow { display:none; }
+.sacco-admin-button,.admin-refresh-button { min-height:38px; font-size:12px; border-radius:7px; }
+.sacco-admin-search { min-height:42px; }.sacco-admin-search input { font-size:13px; }
+.sacco-admin-table-card,.sacco-admin-panel { border-color:#dce5eb; box-shadow:none; border-radius:10px; }
+.sacco-admin-table-card td,.sacco-admin-report-table-wrap td { padding:14px 15px; font-size:13px; color:#334e60; }
+.sacco-admin-table-card th,.sacco-admin-report-table-wrap th { font-size:11px; padding:12px 15px; color:#496372; background:#eef3f6; letter-spacing:.025em; }
+.sacco-admin-table-card td small { font-size:11px; color:#5b7382; }
+.sacco-admin-table-card th:first-child,.sacco-admin-table-card td:first-child { min-width:160px; }
+.sacco-admin-badge { font-size:11px; padding:4px 8px; }.sacco-admin-pagination { font-size:12px; color:#526978; }
+.sacco-admin-table-card tbody tr:nth-child(even) { background:#fafcfd; }
+.sacco-admin-panel-heading h2 { font-size:17px; }.sacco-admin-note,.sacco-admin-report-asof { font-size:12px; color:#526978; }
+.sacco-admin-report-card { min-height:132px; padding:17px; border-color:#dce5eb; }
+.sacco-admin-report-card small { font-size:12px; color:#5a707d; }.sacco-admin-report-card span { color:#435e6e; }
+.sacco-admin-contact-grid span { font-size:12px; color:#496372; }
+.sacco-admin-invite-form>label { font-size:13px; }.sacco-admin-invite-form input,.sacco-admin-invite-form select { font-size:13px; }
+.sacco-admin-staff-layout { grid-template-columns:minmax(300px,.8fr) minmax(0,1.4fr); gap:20px; }
+.sacco-admin-staff-person strong { font-size:13px; }.sacco-admin-staff-person small { font-size:12px; color:#58717f; white-space:normal; overflow-wrap:anywhere; }
+.sacco-admin-staff-person { align-items:flex-start; }.sacco-admin-self-note { font-size:11px; }
+.sacco-edit-page .sacco-edit-panel { padding:24px; background:#fff; border:1px solid #dce5eb; }
+.sacco-edit-page .sacco-edit-form { max-width:none; }.sacco-edit-form label { font-size:13px; }
+.sacco-edit-form input:not([type=checkbox]),.sacco-edit-form textarea,.sacco-edit-form select { font-size:14px; min-height:44px; }
+.sacco-edit-section { padding:18px; }.sacco-edit-section p { font-size:12px; }
+.sacco-edit-summary span { font-size:12px; }.sacco-edit-summary strong { font-size:17px; }
+.sacco-admin-scroll-hint { display:none; }
+/* Overview: register summary, analysis, then operational records. */
+.admin-overview { gap:20px; }
+.admin-overview-heading-actions { gap:10px; }.admin-overview-updated { font-size:11px; }
+.admin-overview-section-heading { margin-bottom:10px; }.admin-overview-section-heading .admin-overview-eyebrow { display:none; }
+.admin-metric-card { min-height:118px; padding:16px; border-color:#dce5eb; box-shadow:none; }
+.admin-metric-card small { font-size:12px; color:#526978; }.admin-metric-label { font-size:12px; }
+.admin-metric-card strong { font-size:29px; }.admin-metric-icon { width:30px; height:30px; flex-basis:30px; }
+.admin-dashboard-grid { gap:16px; }.admin-dashboard-grid .admin-status-panel { padding:18px; box-shadow:none; border-color:#dce5eb; }
+.admin-panel-heading .admin-overview-eyebrow { display:none; }.admin-panel-heading { min-height:38px; padding-bottom:12px; }
+.admin-panel-heading h2 { font-size:15px; margin:0; }.admin-panel-total { font-size:12px; }
+.admin-registration-body { min-height:160px; gap:24px; }.admin-registration-legend>div { font-size:13px; }
+.admin-registration-legend p,.admin-panel-note { font-size:12px; line-height:1.5; }
+.admin-operations-section-heading .admin-overview-eyebrow,.admin-operations-section-heading p:not(.admin-overview-eyebrow) { display:none; }
+.admin-operations-section-heading h2 { font-size:17px; }.admin-operations-card { border-color:#dce5eb; box-shadow:none; padding:18px; }
+.admin-operations-card-header h3 { font-size:15px; }.admin-operations-card-header a { font-size:12px; }
+.admin-operations-stats { grid-template-columns:1fr; gap:0; margin-top:12px; }
+.admin-operations-stats div { display:flex; align-items:center; justify-content:space-between; gap:15px; padding:10px 0; border-bottom:1px solid #edf2f5; border-radius:0; background:transparent; }
+.admin-operations-stats span { font-size:13px; }.admin-operations-stats strong { font-size:20px; color:#163e52; }
+.admin-operations-note { font-size:12px; color:#58707d; line-height:1.5; }
+.admin-quick-links { grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); }.admin-quick-links a { min-height:54px; padding:11px; box-shadow:none; }
+.admin-quick-links small { display:none; }.admin-quick-links strong { font-size:12px; }.admin-quick-icon { width:28px; height:28px; flex-basis:28px; }
+@media(max-width:1100px) { .sacco-admin-staff-layout { grid-template-columns:1fr; } }
+@media(max-width:1000px) { .sacco-admin-shell.sacco-admin-nav-open .sacco-admin-main { margin-left:0; }.sacco-admin-content { padding:22px 20px 28px; }.sacco-admin-topbar { padding:10px 20px; } }
+@media(max-width:760px) { .sacco-admin-page-heading { align-items:flex-start; }.sacco-admin-page-heading h1,.admin-overview-heading h1 { font-size:24px; }.admin-overview-heading { gap:12px; }.admin-overview-heading-actions { flex-direction:row; align-items:center; justify-content:space-between; }.admin-overview-updated { font-size:10px; }.admin-overview-description { display:none; }.sacco-admin-scroll-hint { display:block; padding:9px 12px; font-size:11px; color:#506b7a; background:#f8fafc; border-bottom:1px solid #e5edf2; }.sacco-admin-staff-layout { gap:15px; } }
+@media(max-width:520px) { .sacco-admin-content { padding:20px 16px 28px; }.sacco-admin-topbar { min-height:60px; padding:10px 16px; }.sacco-admin-identity>div { display:none; }.sacco-admin-report-card { min-height:120px; }.sacco-admin-toolbar { gap:9px; }.admin-overview { gap:18px; }.admin-metric-card { min-height:110px; padding:12px; }.admin-metric-card strong { font-size:25px; }.admin-metric-card small { font-size:11px; }.admin-metric-label { font-size:11px; }.admin-registration-body { gap:18px; min-height:0; }.admin-registration-donut { width:106px; height:106px; flex-basis:106px; }.admin-registration-donut>div { width:78px; height:78px; }.admin-registration-donut strong { font-size:22px; }.admin-registration-legend>div { font-size:12px; }.admin-registration-legend p { font-size:11px; }.admin-operations-card-header h3 { font-size:14px; }.admin-quick-links { grid-template-columns:1fr 1fr; }.admin-quick-links a { gap:8px; }.admin-quick-links strong { font-size:11px; }.admin-quick-arrow { display:none; }.sacco-edit-page .sacco-edit-panel { padding:15px; }.sacco-edit-section { padding:12px; }.sacco-admin-page-heading p:not(.sacco-admin-eyebrow) { font-size:12px; }.sacco-admin-staff-person small { font-size:11px; } }
+@media(max-width:360px) { .admin-registration-body { flex-direction:column; }.admin-overview-heading-actions { align-items:flex-start; flex-direction:column; }.sacco-admin-pagination { flex-wrap:wrap; } }

@@ -1,0 +1,47 @@
+{
+  "totalRows": 1735,
+  "c2bTotal": 13268232,
+  "b2cTotal": 1067395,
+  "byFlow": {
+    "C2B": {
+      "count": 1519,
+      "amount": 13268232
+    },
+    "B2C": {
+      "count": 216,
+      "amount": 1067395
+    }
+  },
+  "byPurpose": {
+    "outside_portal": {
+      "count": 406,
+      "amount": 3878557
+    },
+    "member_deposit": {
+      "count": 606,
+      "amount": 5611170
+    },
+    "loan_repayment": {
+      "count": 464,
+      "amount": 3594922
+    },
+    "emergency_advance": {
+      "count": 216,
+      "amount": 1067395
+    },
+    "withdrawable_deposit": {
+      "count": 43,
+      "amount": 183583
+    }
+  },
+  "byPortalMatch": {
+    "Outside portal / no portal match": 893,
+    "Portal posted": 837,
+    "Provider success, portal pending": 5
+  },
+  "netMovement": 12200837,
+  "startDate": "2026-09-01",
+  "endDate": "2026-12-04",
+  "generatedAt": "2026-12-04T06:02:16.985Z",
+  "reportPath": "C:\\Sacco-Portal\\reports\\full-mpesa-report-2026-09-01-to-2026-12-04.csv"
+}

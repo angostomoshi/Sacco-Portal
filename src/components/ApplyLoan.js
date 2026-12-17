@@ -22,11 +22,14 @@ function ApplyLoan() {
   const [emergencyPhone, setEmergencyPhone] = useState('');
   const [emergencyDays, setEmergencyDays] = useState('7');
   const [emergencyReceipt, setEmergencyReceipt] = useState(null);
+  const [instantLoanReceipt, setInstantLoanReceipt] = useState(null);
+  const [eligibilityInfo, setEligibilityInfo] = useState(null);
+  const [eligibilityLoading, setEligibilityLoading] = useState(false);
 
   const brandColor = '#27ae60';
   const INTEREST_RATE = 4.5;
   const MIN_AMOUNT = 1000;
-  const MAX_AMOUNT = 50000;
+  const MAX_AMOUNT = 100000;
   const MAX_PERIOD = 6;
   const EMERGENCY_MIN_AMOUNT = 1000;
   const EMERGENCY_MAX_AMOUNT = 20000;
@@ -89,6 +92,38 @@ function ApplyLoan() {
       }
     };
 
+    setTimeout(poll, 3000);
+  };
+
+  const pollInstantLoanStatus = (conversationId, token) => {
+    let attempts = 0;
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const response = await fetch(`${API_BASE_URL}/mpesa/b2c/status/${encodeURIComponent(conversationId)}`, {
+          headers: { 'Content-Type': 'application/json', 'Authorization': token ? `Bearer ${token}` : '' }
+        });
+        const result = await response.json();
+        if (response.ok && result.status === 'success' && result.ledgerPosted) {
+          setInstantLoanReceipt(result);
+          setSubmitMessage('Instant Loan disbursed successfully. Your receipt is ready.');
+          setSubmitMessageType('success');
+          return;
+        }
+        if (response.ok && ['failed', 'timeout'].includes(result.status)) {
+          setSubmitMessage(result.message || 'M-Pesa could not complete the Instant Loan disbursement. Please contact the Sacco office before trying again.');
+          setSubmitMessageType('error');
+          return;
+        }
+      } catch (err) {
+        console.error('Error checking Instant Loan status:', err);
+      }
+      if (attempts < 30) setTimeout(poll, 3000);
+      else {
+        setSubmitMessage('Instant Loan request is still awaiting M-Pesa confirmation. Please do not submit it again; check back shortly.');
+        setSubmitMessageType('warning');
+      }
+    };
     setTimeout(poll, 3000);
   };
 
@@ -155,6 +190,28 @@ function ApplyLoan() {
 
     fetchMemberData();
   }, [API_BASE_URL]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadEligibility = async () => {
+      const token = localStorage.getItem('proxyAuthToken') || localStorage.getItem('authToken');
+      if (!token) return;
+      setEligibilityLoading(true);
+      try {
+        const response = await fetch(`${API_BASE_URL}/loan/eligibility`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
+        });
+        const result = await response.json();
+        if (!cancelled && response.ok && result.success) setEligibilityInfo(result);
+      } catch (error) {
+        console.error('Unable to load loan eligibility:', error);
+      } finally {
+        if (!cancelled) setEligibilityLoading(false);
+      }
+    };
+    loadEligibility();
+    return () => { cancelled = true; };
+  }, [API_BASE_URL, memberData?.accNo]);
 
   const calculateLoan = () => {
     const amount = parseFloat(loanAmount) || 0;
@@ -451,18 +508,10 @@ function ApplyLoan() {
         });
         localStorage.setItem('loanApplications', JSON.stringify(existingApplications));
 
-        setSubmitMessage(`Your instant loan application has been submitted. Loan number: ${result.loanNumber || 'Processing'}.`);
+        setSubmitMessage(`Instant Loan request accepted. Loan number: ${result.loanNumber || result.loanNo || 'Processing'}. M-Pesa confirmation is pending.`);
         setSubmitMessageType('success');
-
-        setTimeout(() => {
-          setLoanAmount('');
-          setPeriod('');
-          setPayMode('');
-          setTotalAmount('');
-          setMonthlyDeduction('');
-          setShowResults(false);
-          setSubmitMessage('');
-        }, 3000);
+        const b2cReference = result.originatorConversationId || result.conversationId;
+        if (b2cReference) pollInstantLoanStatus(b2cReference, token);
       } else {
         throw new Error(result.message || result.error || 'We could not submit the application right now.');
       }
@@ -643,14 +692,42 @@ function ApplyLoan() {
               <div className="info-text">
                 {productType === 'emergency' ? (
                   <>
-                    <strong>Emergency Advance Terms:</strong> Minimum KES {EMERGENCY_MIN_AMOUNT.toLocaleString()} | Limit is 10% of savings, capped at KES {EMERGENCY_MAX_AMOUNT.toLocaleString()} | Select 7, 14, 21, or 30 days | Charge is prorated at 10% per 30 days, minimum KES {EMERGENCY_MIN_CHARGE.toLocaleString()} | Disbursed to the registered M-Pesa number after approval
+                    <strong>Emergency Advance Terms:</strong> Minimum KES {EMERGENCY_MIN_AMOUNT.toLocaleString()} | Individual limit is 10% of savings, capped at KES {EMERGENCY_MAX_AMOUNT.toLocaleString()} | Emergency Advance and Instant Loan balances together cannot exceed 30% of savings or KES 100,000, whichever is lower | Select 7, 14, 21, or 30 days | Charge is prorated at 10% per 30 days, minimum KES {EMERGENCY_MIN_CHARGE.toLocaleString()} | Disbursed to the registered M-Pesa number after approval
                   </>
                 ) : (
                   <>
-                    <strong>Instant Loan Terms:</strong> Minimum KES 1,000 | Maximum KES {MAX_AMOUNT.toLocaleString()} | Maximum repayment period 6 months | Interest rate 4.5% per month | For higher amounts, please contact the Sacco office
+                    <strong>Instant Loan Terms:</strong> Minimum KES 1,000 | Individual and combined Instant Loan/Emergency Advance limit is 30% of savings, capped at KES {MAX_AMOUNT.toLocaleString()} | Existing balances count toward the limit | Maximum repayment period 6 months | Interest rate 4.5% per month
                   </>
                 )}
               </div>
+            </div>
+
+            <div className="eligibility-card" aria-live="polite">
+              <div className="eligibility-card-heading">Your available loan amount</div>
+              {eligibilityLoading && !eligibilityInfo ? (
+                <div className="eligibility-loading">Checking your savings and current loan balances…</div>
+              ) : eligibilityInfo ? (
+                <>
+                  <div className="eligibility-amount">
+                    KES {formatWholeCurrency(productType === 'emergency'
+                      ? eligibilityInfo.emergencyAdvanceLimit
+                      : eligibilityInfo.instantLoanLimit)}
+                    <span>available for {productType === 'emergency' ? 'Emergency Advance' : 'Instant Loan'}</span>
+                  </div>
+                  <div className="eligibility-breakdown">
+                    Savings: KES {formatWholeCurrency(eligibilityInfo.savingsBalance)}
+                    {' · '}Combined limit: KES {formatWholeCurrency(eligibilityInfo.combinedLimit)}
+                    {' · '}Already used or pending: KES {formatWholeCurrency(
+                      Number(eligibilityInfo.combinedOutstanding || 0) + Number(eligibilityInfo.combinedPending || 0)
+                    )}
+                  </div>
+                  <div className="eligibility-footnote">
+                    Instant Loan and Emergency Advance balances share the same limit. Your final amount is rechecked when you submit.
+                  </div>
+                </>
+              ) : (
+                <div className="eligibility-loading">Your eligibility amount is temporarily unavailable. You can still enter an amount; it will be checked before submission.</div>
+              )}
             </div>
 
             {showResults && (
@@ -780,6 +857,27 @@ function ApplyLoan() {
         </div>
       )}
 
+      {instantLoanReceipt && (
+        <div className="receipt-backdrop" role="dialog" aria-modal="true" aria-label="Instant Loan receipt">
+          <div className="receipt-modal">
+            <div className="receipt-header">
+              <div><span>Instant Loan</span><h3>Disbursement Successful</h3></div>
+              <button type="button" className="receipt-close" onClick={() => setInstantLoanReceipt(null)} aria-label="Close receipt">x</button>
+            </div>
+            <div className="receipt-grid">
+              <div><span>Loan No</span><strong>{instantLoanReceipt.loanNo}</strong></div>
+              <div><span>M-Pesa Receipt</span><strong>{instantLoanReceipt.mpesaReceiptNo || 'Pending'}</strong></div>
+              <div><span>Amount Sent</span><strong>KES {formatCurrency(instantLoanReceipt.amount)}</strong></div>
+              <div><span>Period</span><strong>{instantLoanReceipt.periodMonths} month(s)</strong></div>
+              <div><span>Interest</span><strong>KES {formatCurrency(instantLoanReceipt.charge)}</strong></div>
+              <div><span>Total Repayable</span><strong>KES {formatCurrency(instantLoanReceipt.totalRepayable)}</strong></div>
+            </div>
+            <div className="receipt-note">A PDF receipt has been sent to your registered email address.</div>
+            <button type="button" className="receipt-done" onClick={() => setInstantLoanReceipt(null)}>Close</button>
+          </div>
+        </div>
+      )}
+
       <style>{`
         .loan-calculator { max-width: 1000px; margin: 0 auto; }
         .member-card { background: white; border-radius: 12px; padding: 1.5rem; margin-bottom: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
@@ -800,6 +898,12 @@ function ApplyLoan() {
         .calculator-input:focus, .calculator-select:focus { outline: none; border-color: ${brandColor}; }
         .readonly-value { width: 100%; min-height: 42px; padding: 0.7rem 0.75rem; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 0.875rem; background: #f7fafc; color: #1a202c; font-weight: 700; }
         .loan-info { margin-top: 1rem; padding: 0.85rem 1rem; background: #ebf8ff; border: 1px solid #bee3f8; border-radius: 10px; display: flex; align-items: flex-start; gap: 0.75rem; }
+        .eligibility-card { margin-top: 1rem; padding: 1rem 1.1rem; border: 1px solid #b7e4c7; border-radius: 10px; background: #f0fff4; }
+        .eligibility-card-heading { color: #276749; font-size: 0.76rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+        .eligibility-amount { margin-top: 0.3rem; color: #22543d; font-size: 1.45rem; font-weight: 800; }
+        .eligibility-amount span { margin-left: 0.5rem; color: #4a5568; font-size: 0.82rem; font-weight: 600; }
+        .eligibility-breakdown, .eligibility-footnote, .eligibility-loading { margin-top: 0.4rem; color: #4a5568; font-size: 0.76rem; line-height: 1.5; }
+        .eligibility-footnote { color: #718096; }
         .info-icon { width: 22px; height: 22px; border-radius: 50%; background: ${brandColor}; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; font-size: 0.75rem; font-weight: 800; line-height: 1; }
         .info-text { font-size: 0.78rem; color: #2c5282; line-height: 1.55; }
         .results-section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid #e2e8f0; }

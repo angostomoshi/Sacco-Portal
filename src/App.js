@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
   FaChartPie,
   FaUserCircle,
@@ -13,6 +13,11 @@ import {
   FaChevronDown
 } from 'react-icons/fa';
 import Dashboard from './components/Dashboard';
+import AdminOverview from './components/AdminOverview';
+import AdminWorkspace from './components/AdminWorkspace';
+import AdminLogin from './components/AdminLogin';
+import AdminForgotPassword from './components/AdminForgotPassword';
+import AdminActivation from './components/AdminActivation';
 import MemberProfile from './components/MemberProfile';
 import ApplyLoan from './components/ApplyLoan';
 import DividendList from './components/DividendList';
@@ -31,11 +36,14 @@ import useSidebarState from './hooks/useSidebarState';
 import SidebarToggle from './components/SidebarToggle';
 import './App.css';
 import './SaccoPortalTheme.css';
+import './AdminRefinement.css';
 import logo from './log.png';
 
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const IDLE_WARNING_MS = 60 * 1000;
 const ABSOLUTE_SESSION_MS = 30 * 60 * 1000;
+const STAFF_ROLES = new Set(['ADMIN', 'ADMINISTRATOR', 'SUPER_ADMIN', 'SUPERADMIN', 'LOANS_OFFICER', 'LOAN_OFFICER', 'FINANCE_OFFICER', 'COMMUNICATIONS', 'AUDITOR']);
+const hasStaffRole = (role) => STAFF_ROLES.has(String(role || '').trim().toUpperCase().replace(/[ -]+/g, '_'));
 
 const clearSession = () => {
   [
@@ -48,6 +56,8 @@ const clearSession = () => {
     'accountNo',
     'memberNumber',
     'authToken',
+    'portalRole',
+    'principalType',
     'proxyAuthToken',
     'holdersName',
     'loginTimestamp',
@@ -83,6 +93,7 @@ const Sidebar = ({ isOpen, onClose }) => {
     { path: '/share-statement', label: 'Savings Statement', icon: FaChartLine },
     { path: '/withdrawable', label: 'Withdrawable Statement', icon: FaWallet },
     { path: '/deposit', label: 'Deposit via M-Pesa', icon: FaWallet },
+    ...(hasStaffRole(localStorage.getItem('portalRole')) ? [{ path: '/admin/overview', label: 'Administration', icon: FaChartPie }] : []),
   ];
 
   const handleNavigation = (path) => {
@@ -180,7 +191,8 @@ const TopBar = ({ onMenuToggle, sidebarOpen }) => {
     '/share-capital': 'Share Capital',
     '/share-statement': 'Savings Statement',
     '/withdrawable': 'Withdrawable Statement',
-    '/deposit': 'Deposit via M-Pesa'
+    '/deposit': 'Deposit via M-Pesa',
+    '/admin/overview': 'SACCO Overview'
   };
 
   const handleLogout = () => {
@@ -259,6 +271,7 @@ const MainLayout = ({ children }) => {
 
 function App() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
     const wasAuthenticated = localStorage.getItem('isAuthenticated') === 'true';
     if (wasAuthenticated && isSessionExpired()) {
@@ -339,20 +352,24 @@ function App() {
       }
 
       setIsAuthenticated(true);
-      navigate('/');
+      navigate(hasStaffRole(localStorage.getItem('portalRole')) ? '/admin/overview' : '/');
     } catch (error) {
       console.error('Error processing login data:', error);
       localStorage.setItem('isAuthenticated', 'true');
       localStorage.setItem('userName', 'Member');
       localStorage.setItem('userInitials', 'MB');
       setIsAuthenticated(true);
-      navigate('/');
+      navigate(hasStaffRole(localStorage.getItem('portalRole')) ? '/admin/overview' : '/');
     }
   };
 
   if (!isAuthenticated) {
     return (
       <Routes>
+        <Route path="/admin" element={<AdminLogin onAuthenticated={() => setIsAuthenticated(true)} />} />
+        <Route path="/admin/login" element={<AdminLogin onAuthenticated={() => setIsAuthenticated(true)} />} />
+        <Route path="/admin/activate" element={<AdminActivation />} />
+        <Route path="/admin/forgot-password" element={<AdminForgotPassword />} />
         <Route path="/create-account" element={<CreateAccount />} />
         <Route path="/change-password" element={<ChangePassword />} />
         <Route path="*" element={
@@ -366,10 +383,30 @@ function App() {
     );
   }
 
+  if (location.pathname.startsWith('/admin')) {
+    if (!hasStaffRole(localStorage.getItem('portalRole'))) {
+      return <Navigate to="/" replace />;
+    }
+    return <>
+      <AdminWorkspace onLogout={handleIdleLogout} />
+      {warningSecondsLeft !== null && (
+        <IdleWarningModal
+          secondsLeft={warningSecondsLeft}
+          onStay={stayLoggedIn}
+          onLogoutNow={handleIdleLogout}
+        />
+      )}
+    </>;
+  }
+
   return (
     <>
       <MainLayout>
         <Routes>
+          <Route path="/admin" element={hasStaffRole(localStorage.getItem('portalRole')) ? <Navigate to="/admin/overview" replace /> : <Navigate to="/" replace />} />
+          <Route path="/admin/login" element={hasStaffRole(localStorage.getItem('portalRole')) ? <Navigate to="/admin/overview" replace /> : <Navigate to="/" replace />} />
+          <Route path="/admin/activate" element={<AdminActivation />} />
+        <Route path="/admin/forgot-password" element={<AdminForgotPassword />} />
           <Route path="/" element={<Dashboard userData={JSON.parse(localStorage.getItem('userData') || '{}')} />} />
           <Route path="/dashboard" element={<Dashboard userData={JSON.parse(localStorage.getItem('userData') || '{}')} />} />
           <Route path="/profile" element={<MemberProfile />} />
@@ -381,6 +418,7 @@ function App() {
           <Route path="/share-statement" element={<ShareStatement />} />
           <Route path="/withdrawable" element={<WithdrawableStmt />} />
           <Route path="/deposit" element={<DepositMpesa />} />
+          <Route path="/admin/overview" element={hasStaffRole(localStorage.getItem('portalRole')) ? <AdminOverview /> : <Navigate to="/" replace />} />
           <Route path="/create-account" element={<CreateAccount />} />
           <Route path="/change-password" element={<ChangePassword />} />
         </Routes>

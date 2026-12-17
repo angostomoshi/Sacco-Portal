@@ -11,10 +11,14 @@ const PDFDocument = require('pdfkit');
 const nodemailer = require('nodemailer');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const { resolveInstantLoanPaymentSplit } = require('./lib/instant-loan-payment-split');
 const { calculateInstantLoanRepayment } = require('./src/lib/instant-loan-calculation');
-const INSTANT_LOAN_MAX_AMOUNT = 50000;
-const INSTANT_LOAN_APPLICATION_MODE = 'Manual';
+const { calculateSharedInstantFacility, INSTANT_FACILITY_MAX_AMOUNT } = require('./lib/instant-facility-limit');
+const { normalizePortalRole, hasPortalPermission, ROLE_PERMISSIONS } = require('./lib/admin-rbac');
+const { phoneMatches, emailMatches } = require('./lib/auth-contact');
+const INSTANT_LOAN_MAX_AMOUNT = INSTANT_FACILITY_MAX_AMOUNT;
+const INSTANT_LOAN_APPLICATION_MODE = 'M-Pesa B2C';
 
 const app = express();
 const port = 3023;
@@ -23,7 +27,7 @@ const port = 3023;
 app.use(cors({
   origin: 'http://localhost:3000',
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Cookie', 'X-Requested-With']
 }));
 
@@ -56,7 +60,7 @@ function maskSensitiveBody(body) {
 app.use((req, res, next) => {
   console.log(`\n?? ${req.method} ${req.url}`);
   if (req.body && Object.keys(req.body).length > 0) {
-    console.log(`   Body:`, maskSensitiveBody(req.body));
+    console.log(`   Body:`, req.url.startsWith('/api/v1/admin/members/') ? '[REDACTED]' : maskSensitiveBody(req.body));
   }
   next();
 });
@@ -122,7 +126,7 @@ function requireAuth(req, res, next) {
   return next();
 }
 
-function createProxyAuthToken({ memberNo, role = 'USER', userId = null }) {
+function createProxyAuthToken({ memberNo, role = 'USER', userId = null, staffId = null, principalType = 'member', sessionVersion = null }) {
   const normalizedMemberNo = normalizeAuthMemberNo(memberNo);
   return jwt.sign(
     {
@@ -130,6 +134,9 @@ function createProxyAuthToken({ memberNo, role = 'USER', userId = null }) {
       memberNo: normalizedMemberNo,
       role: String(role || 'USER').toUpperCase(),
       userId,
+      staffId,
+      principalType,
+      sessionVersion,
       proxyIssued: true,
     },
     PROXY_JWT_SECRET,
@@ -154,11 +161,46 @@ function requireVerifiedProxyAuth(req, res, next) {
       memberNo,
       role: String(decoded.role || 'USER').toUpperCase(),
       userId: decoded.userId || null,
+      staffId: decoded.staffId || null,
+      principalType: decoded.principalType || 'member',
+      sessionVersion: decoded.sessionVersion,
     };
     return next();
   } catch (error) {
     return res.status(401).json({ message: 'Invalid or expired authentication token.' });
   }
+}
+
+function requireAdminPermission(permission) {
+  return async (req, res, next) => {
+    const staffId = req.auth?.principalType === 'staff' ? req.auth.staffId : null;
+    if (!staffId) {
+      return res.status(403).json({ message: 'An assigned staff account is required.' });
+    }
+
+    try {
+      const result = await dbPool.query(
+        `SELECT role, session_version
+         FROM sacco_admin.staff_accounts
+         WHERE id = $1::uuid
+           AND upper(trim(member_no)) = $2
+           AND status = 'active'
+         LIMIT 1`,
+        [staffId, req.auth.memberNo]
+      );
+      if (!result.rows[0]) return res.status(403).json({ message: 'This staff account is inactive or no longer assigned.' });
+      if (!Number.isInteger(req.auth.sessionVersion) || req.auth.sessionVersion !== result.rows[0].session_version) return res.status(401).json({ message: 'Your staff session has ended. Please sign in again.' });
+      const currentRole = normalizePortalRole(result.rows[0]?.role);
+      if (!hasPortalPermission(currentRole, permission)) {
+        return res.status(403).json({ message: 'You do not have permission to access this administration area.' });
+      }
+      req.auth.role = currentRole;
+      return next();
+    } catch (error) {
+      console.error('Unable to verify administration permission:', error.message);
+      return res.status(503).json({ message: 'Staff access could not be verified. Please try again.' });
+    }
+  };
 }
 
 function addForwardedAuthorization(forwardHeaders, authHeader) {
@@ -866,8 +908,8 @@ async function sendPaymentReceipt({ checkoutRequestId }) {
 }
 
 async function generateEmergencyAdvanceReceiptPdfBuffer({
-  organisationName, memberName, memberNo, loanNo, amount, periodDays,
-  charge, totalRepayable, mpesaReceiptNo, transactionDate,
+  organisationName, productName = 'Emergency Advance', memberName, memberNo, loanNo, amount, periodDays,
+  periodLabel, chargeLabel = 'Advance Charge', charge, totalRepayable, mpesaReceiptNo, transactionDate,
 }) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: 50, size: 'A4' });
@@ -880,7 +922,7 @@ async function generateEmergencyAdvanceReceiptPdfBuffer({
 
     doc.font('Helvetica-Bold').fontSize(14).text(organisationName, { align: 'center' });
     doc.moveDown(0.3);
-    doc.font('Helvetica-Bold').fontSize(12).fillColor('#00a3b5').text('M-PESA EMERGENCY ADVANCE RECEIPT', { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(12).fillColor('#00a3b5').text(`M-PESA ${productName.toUpperCase()} RECEIPT`, { align: 'center' });
     doc.moveDown(1);
 
     const rows = [
@@ -890,8 +932,8 @@ async function generateEmergencyAdvanceReceiptPdfBuffer({
       ['M-Pesa Receipt No', mpesaReceiptNo || 'N/A'],
       ['Date/Time', transactionDate ? new Date(transactionDate).toLocaleString('en-GB') : new Date().toLocaleString('en-GB')],
       ['Amount Disbursed (KES)', formatKES(amount)],
-      ['Repayment Period', `${periodDays} day(s)`],
-      ['Advance Charge (KES)', formatKES(charge)],
+      ['Repayment Period', periodLabel || `${periodDays} day(s)`],
+      [`${chargeLabel} (KES)`, formatKES(charge)],
       ['Total Repayable (KES)', formatKES(totalRepayable)],
     ];
 
@@ -910,7 +952,7 @@ async function generateEmergencyAdvanceReceiptPdfBuffer({
 
 async function sendEmergencyAdvanceReceipt({ b2cTransactionId }) {
   const txnResult = await dbPool.query(
-    `SELECT id, loan_no, member_no, phone_no, amount, period_days, charge, total_repayable,
+    `SELECT id, loan_no, member_no, phone_no, amount, period_days, period_months, product_type, charge, total_repayable,
             transaction_id, ledger_posted_at, receipt_emailed
      FROM pb_mpesa_b2c_transactions
      WHERE id = $1 AND status = 'success'`,
@@ -918,6 +960,10 @@ async function sendEmergencyAdvanceReceipt({ b2cTransactionId }) {
   );
   const txn = txnResult.rows[0];
   if (!txn || txn.receipt_emailed) return;
+  const isInstantLoan = txn.product_type === 'instant_loan';
+  const productName = isInstantLoan ? 'Instant Loan' : 'Emergency Advance';
+  const periodLabel = isInstantLoan ? `${txn.period_months || Math.round(Number(txn.period_days || 0) / 30)} month(s)` : `${txn.period_days} day(s)`;
+  const chargeLabel = isInstantLoan ? 'Interest' : 'Advance Charge';
 
   const memberResult = await dbPool.query(
     `SELECT holders_name, email_add FROM pb_share_register WHERE acc_no = $1`,
@@ -925,7 +971,7 @@ async function sendEmergencyAdvanceReceipt({ b2cTransactionId }) {
   );
   const member = memberResult.rows[0] || {};
   if (!member.email_add) {
-    console.warn(`No email address found for ${txn.member_no}; skipping Emergency Advance receipt email.`);
+    console.warn(`No email address found for ${txn.member_no}; skipping ${productName} receipt email.`);
     return;
   }
 
@@ -935,11 +981,14 @@ async function sendEmergencyAdvanceReceipt({ b2cTransactionId }) {
 
   const pdfBuffer = await generateEmergencyAdvanceReceiptPdfBuffer({
     organisationName,
+    productName,
     memberName: member.holders_name,
     memberNo: txn.member_no,
     loanNo: txn.loan_no,
     amount: txn.amount,
     periodDays: txn.period_days,
+    periodLabel,
+    chargeLabel,
     charge: txn.charge,
     totalRepayable: txn.total_repayable,
     mpesaReceiptNo: txn.transaction_id,
@@ -948,18 +997,18 @@ async function sendEmergencyAdvanceReceipt({ b2cTransactionId }) {
 
   await sendWithSmtpFallback({
     to: member.email_add,
-    subject: `Metro Sacco - Emergency Advance Disbursed (${txn.transaction_id || txn.loan_no})`,
+    subject: `Metro Sacco - ${productName} Disbursed (${txn.transaction_id || txn.loan_no})`,
     text: [
       `Dear ${member.holders_name || 'Member'},`,
       ``,
-      `Your Emergency Advance has been disbursed to your registered M-Pesa number.`,
+      `Your ${productName} has been disbursed to your registered M-Pesa number.`,
       ``,
       `Loan Number       : ${txn.loan_no}`,
       `Member No         : ${txn.member_no}`,
       `M-Pesa Receipt No : ${txn.transaction_id || 'N/A'}`,
       `Amount Disbursed  : KES ${formatKES(txn.amount)}`,
-      `Period            : ${txn.period_days} day(s)`,
-      `Advance Charge    : KES ${formatKES(txn.charge)}`,
+      `Period            : ${periodLabel}`,
+      `${chargeLabel.padEnd(18)}: KES ${formatKES(txn.charge)}`,
       `Total Repayable   : KES ${formatKES(txn.total_repayable)}`,
       ``,
       `A copy of your receipt is attached.`,
@@ -969,14 +1018,14 @@ async function sendEmergencyAdvanceReceipt({ b2cTransactionId }) {
     html: `
       <div style="font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;">
         <p>Dear ${member.holders_name || 'Member'},</p>
-        <p>Your <strong>Emergency Advance</strong> has been disbursed to your registered M-Pesa number.</p>
+        <p>Your <strong>${productName}</strong> has been disbursed to your registered M-Pesa number.</p>
         <table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:14px">
           <tbody>
             <tr><td style="padding:8px;border:1px solid #e5e7eb;color:#6b7280">Loan Number</td><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600">${txn.loan_no}</td></tr>
             <tr><td style="padding:8px;border:1px solid #e5e7eb;color:#6b7280">M-Pesa Receipt No</td><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600">${txn.transaction_id || 'N/A'}</td></tr>
             <tr><td style="padding:8px;border:1px solid #e5e7eb;color:#6b7280">Amount Disbursed</td><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(txn.amount)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;color:#6b7280">Period</td><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600">${txn.period_days} day(s)</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;color:#6b7280">Advance Charge</td><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(txn.charge)}</td></tr>
+            <tr><td style="padding:8px;border:1px solid #e5e7eb;color:#6b7280">Period</td><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600">${periodLabel}</td></tr>
+            <tr><td style="padding:8px;border:1px solid #e5e7eb;color:#6b7280">${chargeLabel}</td><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600">KES ${formatKES(txn.charge)}</td></tr>
             <tr><td style="padding:8px;border:1px solid #e5e7eb;color:#6b7280">Total Repayable</td><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">KES ${formatKES(txn.total_repayable)}</td></tr>
           </tbody>
         </table>
@@ -984,7 +1033,7 @@ async function sendEmergencyAdvanceReceipt({ b2cTransactionId }) {
         <p>Metro Sacco</p>
       </div>
     `,
-    attachments: [{ filename: `emergency-advance-${txn.transaction_id || txn.loan_no}.pdf`, content: pdfBuffer }],
+    attachments: [{ filename: `${isInstantLoan ? 'instant-loan' : 'emergency-advance'}-${txn.transaction_id || txn.loan_no}.pdf`, content: pdfBuffer }],
   });
 
   await dbPool.query(
@@ -999,10 +1048,13 @@ async function sendEmergencyAdvanceReceipt({ b2cTransactionId }) {
 // Endpoints handled by THIS proxy server locally (PDF generation etc.)
 const LOCAL_ENDPOINTS = [
   '/test',
+  '/admin/authenticate',
+  '/admin/activate',
   '/auth/registerOtp',
   '/auth/change-password',
   '/auth/register',
   '/auth/authenticate',
+  '/loan/eligibility',
   '/loan/apply',
   '/loan/dry-run',
   '/emergency-advance/quote',
@@ -1037,6 +1089,7 @@ app.use('/api/v1', async (req, res, next) => {
   // Check if this is a locally-handled endpoint (PDF etc.)
   const isLocalEndpoint =
     LOCAL_ENDPOINTS.some(endpoint => req.path === endpoint) ||
+    req.path.startsWith('/admin/') ||
     /^\/member\/[^/]+$/.test(req.path) ||
     LOCAL_ENDPOINT_PREFIXES.some(prefix => req.path.startsWith(prefix));
 
@@ -1225,16 +1278,6 @@ function normalizeAuthMemberNo(value) {
   return String(value || '').trim().toUpperCase();
 }
 
-function normalizePhoneDigits(value) {
-  return String(value || '').replace(/\D/g, '');
-}
-
-function phoneMatches(inputPhone, registeredPhone) {
-  const input = normalizePhoneDigits(inputPhone);
-  const registered = normalizePhoneDigits(registeredPhone);
-  if (!input || !registered) return true;
-  return input === registered || input.endsWith(registered.slice(-9)) || registered.endsWith(input.slice(-9));
-}
 
 function getOtpLoggedInFlag(purpose) {
   return String(purpose || '').trim().toLowerCase() === 'create-account' ? false : true;
@@ -1325,9 +1368,13 @@ app.post('/api/v1/auth/authenticate', async (req, res) => {
       const body = springResponse.data && typeof springResponse.data === 'object'
         ? springResponse.data
         : { data: springResponse.data };
+      // Member credentials never grant staff privileges. Staff use their separate
+      // invitation-created identity and password through /admin/authenticate.
+      const role = 'USER';
       return res.status(springResponse.status).json({
         ...body,
-        proxyToken: createProxyAuthToken({ memberNo }),
+        role,
+        proxyToken: createProxyAuthToken({ memberNo, role, principalType: 'member' }),
       });
     } catch (springError) {
       const status = springError.response?.status;
@@ -1383,8 +1430,8 @@ app.post('/api/v1/auth/authenticate', async (req, res) => {
     );
 
     const member = memberResult.rows[0] || {};
-    const role = String(matchedUser.role || 'USER').toUpperCase();
-    const token = createProxyAuthToken({ memberNo: matchedUser.member_no, role, userId: matchedUser.id });
+    const role = 'USER';
+    const token = createProxyAuthToken({ memberNo: matchedUser.member_no, role, userId: matchedUser.id, principalType: 'member' });
 
     return res.json({
       success: true,
@@ -1407,6 +1454,404 @@ app.post('/api/v1/auth/authenticate', async (req, res) => {
 // ============================================
 // LOCAL ENDPOINT: HEALTH CHECK
 // ============================================
+const adminSecurity = require('./lib/admin-security').createAdminSecurity({
+  pool: dbPool, bcrypt, secret: PROXY_JWT_SECRET, sendMail: sendWithSmtpFallback,
+  issueToken: createProxyAuthToken, normalizeMember: normalizeAuthMemberNo,
+  normalizeRole: normalizePortalRole, hasPermission: hasPortalPermission,
+});
+app.post('/api/v1/admin/authenticate', adminSecurity.authenticate);
+app.post('/api/v1/admin/authenticate/verify', adminSecurity.verifyLogin);
+app.post('/api/v1/admin/password-reset/request', adminSecurity.requestReset);
+app.post('/api/v1/admin/password-reset/confirm', adminSecurity.confirmReset);
+
+app.post('/api/v1/admin/activate', async (req, res) => {
+  const rawToken = String(req.body?.token || '').trim();
+  const password = String(req.body?.password || '');
+  if (!/^[a-f0-9]{64}$/i.test(rawToken)) return res.status(400).json({ message: 'This invitation link is invalid. Ask an administrator to send a new one.' });
+  if (password.length < 12) return res.status(400).json({ message: 'Choose a password with at least 12 characters.' });
+
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const inviteResult = await client.query(
+      `SELECT i.id AS invitation_id, s.id AS staff_id, s.member_no
+       FROM sacco_admin.staff_invitations i
+       JOIN sacco_admin.staff_accounts s ON s.id = i.staff_id
+       WHERE i.token_hash = $1 AND i.consumed_at IS NULL AND i.expires_at > now()
+         AND s.status = 'invited'
+       FOR UPDATE OF i, s`,
+      [tokenHash]
+    );
+    if (inviteResult.rowCount !== 1) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'This invitation has expired or has already been used. Ask an administrator to send a new one.' });
+    }
+
+    const invite = inviteResult.rows[0];
+    const passwordHash = await bcrypt.hash(password, 12);
+    await client.query(
+      `UPDATE sacco_admin.staff_accounts SET password_hash = $2, status = 'active', activated_at = now()
+       WHERE id = $1::uuid`,
+      [invite.staff_id, passwordHash]
+    );
+    await client.query('UPDATE sacco_admin.staff_invitations SET consumed_at = now() WHERE id = $1::uuid', [invite.invitation_id]);
+    await client.query(
+      `INSERT INTO sacco_admin.audit_log(actor_id, action, subject_member_no, details)
+       VALUES ($1::uuid, 'staff.invitation.accepted', $2, '{}'::jsonb)`,
+      [invite.staff_id, invite.member_no]
+    );
+    await client.query('COMMIT');
+    return res.json({ success: true, message: 'Your staff password is set. You can now sign in to administration.' });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Staff invitation activation failed:', error.message);
+    return res.status(503).json({ message: 'We could not activate this invitation right now. Please try again.' });
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/v1/admin/context', requireVerifiedProxyAuth, requireAdminPermission('admin:overview:read'), async (req, res) => {
+  try {
+    const result = await dbPool.query("SELECT name, role FROM sacco_admin.staff_accounts WHERE id = $1::uuid AND status = 'active' AND upper(trim(member_no)) = $2", [req.auth.staffId, req.auth.memberNo]);
+    if (result.rowCount !== 1) return res.status(403).json({ message: 'This staff account is inactive or no longer assigned.' });
+    const role = normalizePortalRole(result.rows[0].role);
+    if (!hasPortalPermission(role, 'admin:overview:read')) return res.status(403).json({ message: 'Administration access is not available for this account.' });
+    return res.json({ name: result.rows[0].name, role, permissions: ROLE_PERMISSIONS[role] || [] });
+  } catch (error) {
+    console.error('Unable to load administration context:', error.message);
+    return res.status(503).json({ message: 'Administration access could not be verified.' });
+  }
+});
+app.use('/api/v1/admin', require('./lib/admin-operations').createOperationsRouter({ pool: dbPool, authenticate: requireVerifiedProxyAuth, authorize: requireAdminPermission }));
+
+app.get('/api/v1/admin/overview', requireVerifiedProxyAuth, requireAdminPermission('admin:overview:read'), async (req, res) => {
+  try {
+    const totals = await dbPool.query(
+      `SELECT
+         COUNT(DISTINCT NULLIF(upper(trim(r.acc_no)), ''))::int AS shareholder_accounts,
+         COUNT(DISTINCT NULLIF(upper(trim(r.acc_no)), '')) FILTER (
+           WHERE EXISTS (
+             SELECT 1 FROM pb_users u
+             WHERE upper(trim(u.member_no)) = upper(trim(r.acc_no))
+           )
+         )::int AS portal_accounts
+       FROM pb_share_register r`
+    );
+    const statuses = await dbPool.query(
+      `WITH latest_register AS (
+         SELECT DISTINCT ON (upper(trim(acc_no))) acc_no, share_hold_status
+         FROM pb_share_register
+         WHERE NULLIF(trim(acc_no), '') IS NOT NULL
+         ORDER BY upper(trim(acc_no)), id DESC NULLS LAST
+       )
+       SELECT COALESCE(NULLIF(trim(share_hold_status), ''), 'Not recorded') AS status,
+              COUNT(*)::int AS accounts
+       FROM latest_register
+       GROUP BY 1
+       ORDER BY accounts DESC, status ASC`
+    );
+    const row = totals.rows[0] || { shareholder_accounts: 0, portal_accounts: 0 };
+    const shareholderAccounts = Number(row.shareholder_accounts || 0);
+    const portalAccounts = Number(row.portal_accounts || 0);
+    return res.json({
+      asOf: new Date().toISOString(),
+      totals: {
+        shareholderAccounts,
+        portalAccounts,
+        notRegistered: Math.max(0, shareholderAccounts - portalAccounts),
+        registrationRate: shareholderAccounts ? Math.round((portalAccounts / shareholderAccounts) * 1000) / 10 : 0,
+      },
+      accountStatuses: statuses.rows.map((item) => ({ status: item.status, accounts: Number(item.accounts || 0) })),
+    });
+  } catch (error) {
+    console.error('Failed to load administration overview:', error.message);
+    return res.status(500).json({ message: 'Unable to load the live administration overview right now.' });
+  }
+});
+
+// Read-only SACCO administration views. All figures are calculated from the
+// current share register and portal login table; no report values are seeded.
+const ADMIN_REGISTER_CTE = `
+  WITH register_rows AS (
+    SELECT DISTINCT ON (upper(trim(acc_no)))
+           acc_no, holders_name, share_hold_status, closed, email_add, tel1, tel2, date
+    FROM pb_share_register
+    WHERE NULLIF(trim(acc_no), '') IS NOT NULL
+    ORDER BY upper(trim(acc_no)), id DESC NULLS LAST
+  ), portal_rows AS (
+    SELECT DISTINCT ON (upper(trim(member_no))) member_no, email, mobile_no, input_date
+    FROM pb_users
+    WHERE NULLIF(trim(member_no), '') IS NOT NULL
+    ORDER BY upper(trim(member_no)), input_date DESC NULLS LAST, id DESC
+  )`;
+
+app.get('/api/v1/admin/members', requireVerifiedProxyAuth, requireAdminPermission('admin:members:read'), async (req, res) => {
+  const search = String(req.query.search || '').trim().slice(0, 100);
+  const page = Math.max(1, Math.min(10000, Number.parseInt(req.query.page, 10) || 1));
+  const pageSize = Math.max(10, Math.min(100, Number.parseInt(req.query.pageSize, 10) || 25));
+  const offset = (page - 1) * pageSize;
+  try {
+    const result = await dbPool.query(
+      `${ADMIN_REGISTER_CTE}
+       SELECT r.acc_no AS member_no,
+              COALESCE(NULLIF(trim(r.holders_name), ''), 'Name not recorded') AS name,
+              COALESCE(NULLIF(trim(r.share_hold_status), ''), 'Not recorded') AS register_status,
+              r.closed,
+              (u.member_no IS NOT NULL) AS portal_registered,
+              COALESCE(NULLIF(trim(u.email), ''), NULLIF(trim(r.email_add), '')) AS email,
+              COALESCE(NULLIF(trim(u.mobile_no), ''), NULLIF(trim(r.tel1), ''), NULLIF(trim(r.tel2), '')) AS mobile,
+              r.date AS registered_on
+       FROM register_rows r
+       LEFT JOIN portal_rows u ON upper(trim(u.member_no)) = upper(trim(r.acc_no))
+       WHERE ($1::text = '' OR r.acc_no ILIKE '%' || $1::text || '%' OR r.holders_name ILIKE '%' || $1::text || '%')
+       ORDER BY r.closed NULLS FIRST, r.holders_name, r.acc_no
+       LIMIT $2 OFFSET $3`,
+      [search, pageSize, offset]
+    );
+    const count = await dbPool.query(
+      `${ADMIN_REGISTER_CTE}
+       SELECT count(*)::int AS total
+       FROM register_rows r
+       WHERE ($1::text = '' OR r.acc_no ILIKE '%' || $1::text || '%' OR r.holders_name ILIKE '%' || $1::text || '%')`,
+      [search]
+    );
+    return res.json({ page, pageSize, total: Number(count.rows[0]?.total || 0), rows: result.rows });
+  } catch (error) {
+    console.error('Failed to load administration member directory:', error.message);
+    return res.status(500).json({ message: 'Unable to load the current member register.' });
+  }
+});
+
+app.use('/api/v1/admin/members', require('./lib/admin-member-routes').createMemberAdminRouter({ pool: dbPool, authenticate: requireVerifiedProxyAuth, authorize: requireAdminPermission, bcrypt, hasPermission: hasPortalPermission }));
+
+app.get('/api/v1/admin/reports', requireVerifiedProxyAuth, requireAdminPermission('admin:members:read'), async (req, res) => {
+  try {
+    const result = await dbPool.query(
+      `${ADMIN_REGISTER_CTE}
+       SELECT count(*)::int AS total_accounts,
+              count(*) FILTER (WHERE r.closed IS FALSE)::int AS open_accounts,
+              count(*) FILTER (WHERE r.closed IS TRUE)::int AS closed_accounts,
+              count(*) FILTER (WHERE r.closed IS NULL)::int AS status_unconfirmed,
+              count(*) FILTER (WHERE r.closed IS FALSE AND u.member_no IS NOT NULL)::int AS open_registered,
+              count(*) FILTER (WHERE r.closed IS FALSE AND u.member_no IS NULL)::int AS open_not_registered,
+              count(*) FILTER (WHERE r.closed IS TRUE AND u.member_no IS NOT NULL)::int AS closed_registered,
+              count(*) FILTER (WHERE r.closed IS TRUE AND u.member_no IS NULL)::int AS closed_not_registered,
+              count(*) FILTER (WHERE r.closed IS NULL AND u.member_no IS NOT NULL)::int AS unconfirmed_registered,
+              count(*) FILTER (WHERE r.closed IS NULL AND u.member_no IS NULL)::int AS unconfirmed_not_registered,
+              count(*) FILTER (WHERE r.closed IS FALSE AND COALESCE(NULLIF(trim(u.email), ''), NULLIF(trim(r.email_add), '')) IS NULL)::int AS open_missing_email,
+              count(*) FILTER (WHERE r.closed IS FALSE AND COALESCE(NULLIF(trim(u.mobile_no), ''), NULLIF(trim(r.tel1), ''), NULLIF(trim(r.tel2), '')) IS NULL)::int AS open_missing_mobile,
+              count(*) FILTER (WHERE r.closed IS FALSE
+                 AND COALESCE(NULLIF(trim(u.email), ''), NULLIF(trim(r.email_add), '')) IS NULL
+                 AND COALESCE(NULLIF(trim(u.mobile_no), ''), NULLIF(trim(r.tel1), ''), NULLIF(trim(r.tel2), '')) IS NULL)::int AS open_missing_both
+       FROM register_rows r
+       LEFT JOIN portal_rows u ON upper(trim(u.member_no)) = upper(trim(r.acc_no))`
+    );
+    return res.json({ asOf: new Date().toISOString(), ...result.rows[0] });
+  } catch (error) {
+    console.error('Failed to load administration report:', error.message);
+    return res.status(500).json({ message: 'Unable to prepare the current member report.' });
+  }
+});
+
+app.get('/api/v1/admin/audit', requireVerifiedProxyAuth, requireAdminPermission('admin:audit:read'), async (req, res) => {
+  const limit = Math.max(10, Math.min(200, Number.parseInt(req.query.limit, 10) || 50));
+  const page = Math.max(1, Math.min(10000, Number.parseInt(req.query.page, 10) || 1));
+  const offset = (page - 1) * limit;
+  try {
+    const result = await dbPool.query(
+      `SELECT a.id, a.action, a.subject_member_no, a.details, a.created_at,
+              COALESCE(s.name, 'System') AS actor_name, s.email AS actor_email
+       FROM sacco_admin.audit_log a
+       LEFT JOIN sacco_admin.staff_accounts s ON s.id = a.actor_id
+       ORDER BY a.created_at DESC, a.id DESC
+       LIMIT $1 OFFSET $2`,
+      [limit + 1, offset]
+    );
+    return res.json({ asOf: new Date().toISOString(), page, hasMore: result.rows.length > limit, rows: result.rows.slice(0, limit) });
+  } catch (error) {
+    console.error('Failed to load administration audit history:', error.message);
+    return res.status(500).json({ message: 'Unable to load the administration audit history.' });
+  }
+});
+
+app.get('/api/v1/admin/staff', requireVerifiedProxyAuth, requireAdminPermission('admin:roles:manage'), async (req, res) => {
+  try {
+    const result = await dbPool.query(
+      `SELECT s.id, s.member_no, s.name, s.email, s.role, s.status,
+              s.created_at, s.activated_at, s.last_login_at,
+              i.expires_at AS invitation_expires_at
+       FROM sacco_admin.staff_accounts s
+       LEFT JOIN LATERAL (
+         SELECT expires_at FROM sacco_admin.staff_invitations
+         WHERE staff_id = s.id ORDER BY created_at DESC LIMIT 1
+       ) i ON true
+       ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'invited' THEN 1 ELSE 2 END,
+                lower(s.name), s.member_no`
+    );
+    return res.json({ rows: result.rows });
+  } catch (error) {
+    console.error('Failed to load staff access list:', error.message);
+    return res.status(500).json({ message: 'Unable to load the staff access list.' });
+  }
+});
+
+app.post('/api/v1/admin/staff/invite', requireVerifiedProxyAuth, requireAdminPermission('admin:roles:manage'), async (req, res) => {
+  const memberNo = normalizeAuthMemberNo(req.body?.memberNo);
+  const requestedRole = normalizePortalRole(req.body?.role || 'ADMIN');
+  if (!memberNo || !['ADMIN', 'SUPER_ADMIN'].includes(requestedRole)) {
+    return res.status(400).json({ message: 'Choose a registered member and a supported staff role.' });
+  }
+  if (requestedRole === 'SUPER_ADMIN' && req.auth.role !== 'SUPER_ADMIN') {
+    return res.status(403).json({ message: 'Only a super administrator can grant super administrator access.' });
+  }
+
+  const baseUrl = process.env.PORTAL_PUBLIC_URL || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000');
+  if (!baseUrl) return res.status(503).json({ message: 'Set PORTAL_PUBLIC_URL before sending staff invitations.' });
+  let activationUrl;
+  try {
+    const origin = new URL(baseUrl);
+    if (process.env.NODE_ENV === 'production' && origin.protocol !== 'https:') throw new Error('HTTPS is required.');
+    activationUrl = new URL('/admin/activate', origin);
+  } catch {
+    return res.status(503).json({ message: 'The staff invitation website address is not configured correctly.' });
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const client = await dbPool.connect();
+  let staffId;
+  let invitationId;
+  let email;
+  let name;
+  try {
+    await client.query('BEGIN');
+    const member = await client.query(
+      `SELECT u.member_no, lower(trim(u.email)) AS email,
+              COALESCE(NULLIF(trim(r.holders_name), ''), upper(trim(u.member_no))) AS name
+       FROM pb_users u
+       LEFT JOIN LATERAL (
+         SELECT holders_name FROM pb_share_register
+         WHERE upper(trim(acc_no)) = upper(trim(u.member_no))
+         ORDER BY id DESC NULLS LAST LIMIT 1
+       ) r ON true
+       WHERE upper(trim(u.member_no)) = $1 AND NULLIF(trim(u.email), '') IS NOT NULL
+       FOR UPDATE OF u`,
+      [memberNo]
+    );
+    if (member.rowCount !== 1) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'A unique portal member with a registered email could not be verified.' });
+    }
+    email = member.rows[0].email;
+    name = member.rows[0].name;
+    const duplicate = await client.query(
+      `SELECT 1 FROM sacco_admin.staff_accounts
+       WHERE upper(trim(member_no)) = upper(trim($1)) OR lower(trim(email)) = lower(trim($2)) LIMIT 1`,
+      [member.rows[0].member_no, email]
+    );
+    if (duplicate.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ message: 'A staff account already exists for this member or email address.' });
+    }
+
+    staffId = crypto.randomUUID();
+    invitationId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO sacco_admin.staff_accounts(id, member_no, name, email, role, status)
+       VALUES ($1::uuid, $2, $3, $4, $5, 'invited')`,
+      [staffId, member.rows[0].member_no, name, email, requestedRole]
+    );
+    await client.query(
+      `INSERT INTO sacco_admin.staff_invitations(id, staff_id, token_hash, expires_at)
+       VALUES ($1::uuid, $2::uuid, $3, now() + interval '24 hours')`,
+      [invitationId, staffId, tokenHash]
+    );
+    await client.query(
+      `INSERT INTO sacco_admin.audit_log(actor_id, action, subject_member_no, details)
+       VALUES ($1::uuid, 'staff.invitation.created', $2, jsonb_build_object('role', $3::text))`,
+      [req.auth.staffId, member.rows[0].member_no, requestedRole]
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Could not create staff invitation:', error.message);
+    return res.status(500).json({ message: 'The staff invitation could not be created.' });
+  } finally {
+    client.release();
+  }
+
+  activationUrl.hash = token;
+  const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  try {
+    await sendWithSmtpFallback({
+      to: email,
+      subject: 'Your Metropolitan Hospital Sacco administrator invitation',
+      text: `Hello ${name},\n\nYou have been invited to the Metropolitan Hospital Sacco administration portal. Open this secure link within 24 hours to choose your staff password:\n\n${activationUrl.href}\n\nThis staff password is separate from your member account password. If you were not expecting this invitation, ignore this message and contact the SACCO office.\n\nMetropolitan Hospital Sacco`,
+      html: `<div style="font-family:Arial,sans-serif;color:#203443;line-height:1.6;max-width:600px"><h2 style="color:#123f59">Administrator invitation</h2><p>Hello ${escapeHtml(name)},</p><p>You have been invited to the Metropolitan Hospital Sacco administration portal. Use the secure link below within <strong>24 hours</strong> to choose your staff password.</p><p><a href="${escapeHtml(activationUrl.href)}" style="display:inline-block;background:#123f59;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:bold">Accept invitation</a></p><p>This staff password is separate from your member account password. If you were not expecting this invitation, ignore this message and contact the SACCO office.</p><p>Metropolitan Hospital Sacco</p></div>`,
+    });
+  } catch (error) {
+    const cleanup = await dbPool.connect();
+    try {
+      await cleanup.query('BEGIN');
+      await cleanup.query(`DELETE FROM sacco_admin.audit_log WHERE actor_id = $1::uuid AND subject_member_no = $2 AND action = 'staff.invitation.created'`, [req.auth.staffId, memberNo]);
+      await cleanup.query('DELETE FROM sacco_admin.staff_invitations WHERE id = $1::uuid', [invitationId]);
+      await cleanup.query("DELETE FROM sacco_admin.staff_accounts WHERE id = $1::uuid AND status = 'invited'", [staffId]);
+      await cleanup.query('COMMIT');
+    } catch (cleanupError) {
+      await cleanup.query('ROLLBACK').catch(() => {});
+      console.error('Could not clean up unsent staff invitation:', cleanupError.message);
+    } finally { cleanup.release(); }
+    console.error('Staff invitation email was not accepted:', error.message);
+    return res.status(503).json({ message: 'The invitation could not be delivered. No staff account was activated.' });
+  }
+  return res.status(201).json({ success: true, message: `Invitation sent to ${email}. The link expires in 24 hours.` });
+});
+
+app.patch('/api/v1/admin/staff/:id', requireVerifiedProxyAuth, requireAdminPermission('admin:roles:manage'), async (req, res) => {
+  const staffId = String(req.params.id || '');
+  const role = normalizePortalRole(req.body?.role);
+  const status = String(req.body?.status || '').trim().toLowerCase();
+  if (!/^[0-9a-f-]{36}$/i.test(staffId) || !['ADMIN', 'SUPER_ADMIN'].includes(role) || !['active', 'suspended'].includes(status)) {
+    return res.status(400).json({ message: 'Choose a valid staff role and active or suspended status.' });
+  }
+  if (role === 'SUPER_ADMIN' && req.auth.role !== 'SUPER_ADMIN') {
+    return res.status(403).json({ message: 'Only a super administrator can grant super administrator access.' });
+  }
+  if (staffId === req.auth.staffId && (status !== 'active' || role !== req.auth.role)) {
+    return res.status(400).json({ message: 'You cannot suspend or change your own staff role.' });
+  }
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const updated = await client.query(
+      `UPDATE sacco_admin.staff_accounts SET role = $2, status = $3
+       WHERE id = $1::uuid AND status <> 'invited'
+         AND (role <> 'SUPER_ADMIN' OR $4::text = 'SUPER_ADMIN')
+       RETURNING id, member_no, role, status`,
+      [staffId, role, status, req.auth.role]
+    );
+    if (!updated.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'The active staff account was not found.' });
+    }
+    await client.query(
+      `INSERT INTO sacco_admin.audit_log(actor_id, action, subject_member_no, details)
+       VALUES ($1::uuid, 'staff.access.updated', $2, jsonb_build_object('role', $3::text, 'status', $4::text))`,
+      [req.auth.staffId, updated.rows[0].member_no, role, status]
+    );
+    await client.query('COMMIT');
+    return res.json({ success: true, staff: updated.rows[0], message: 'Staff access updated.' });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Failed to update staff access:', error.message);
+    return res.status(500).json({ message: 'Staff access could not be updated.' });
+  } finally { client.release(); }
+});
+
+app.use('/api/v1/admin', (req, res) => res.status(404).json({ message: 'This administration feature is unavailable. Please ask your administrator to check the server update.' }));
+
 app.get('/api/v1/test', (req, res) => {
   return res.json({
     success: true,
@@ -1948,7 +2393,7 @@ app.post('/api/v1/auth/register', async (req, res) => {
 
   try {
     const memberResult = await dbPool.query(
-      `SELECT acc_no, tel1
+      `SELECT acc_no, tel1, email_add
        FROM pb_share_register
        WHERE upper(acc_no) = $1
        ORDER BY acc_no
@@ -1960,8 +2405,8 @@ app.post('/api/v1/auth/register', async (req, res) => {
       return res.status(404).json({ message: 'Member record not found for that member number.' });
     }
 
-    if (!phoneMatches(mobileNo, memberResult.rows[0].tel1)) {
-      return res.status(400).json({ message: 'The mobile number does not match this member account.' });
+    if (!phoneMatches(mobileNo, memberResult.rows[0].tel1) || !emailMatches(email, memberResult.rows[0].email_add)) {
+      return res.status(400).json({ message: 'Your details do not match the registered contacts. Please contact the SACCO office.' });
     }
 
     const otpCheck = await verifyLatestOtp({
@@ -2028,7 +2473,7 @@ app.post('/api/v1/auth/register', async (req, res) => {
 // LOCAL ENDPOINT: REGISTER/SEND OTP
 // ============================================
 app.post('/api/v1/auth/registerOtp', async (req, res) => {
-  const memberNo = String(req.body?.memberNo || '').trim();
+  const memberNo = normalizeAuthMemberNo(req.body?.memberNo);
   const requestedEmail = String(req.body?.email || '').trim();
   const requestedMobile = String(req.body?.mobileNo || req.body?.phoneNo || '').trim();
   const loggedInFlag = getOtpLoggedInFlag(req.body?.purpose);
@@ -2044,17 +2489,20 @@ app.post('/api/v1/auth/registerOtp', async (req, res) => {
 
   try {
     let memberResult;
-    if (requestedEmail) {
+    if (!loggedInFlag) {
       memberResult = await dbPool.query(
-        `SELECT m.acc_no AS member_no,
-                $2::text AS email,
-                COALESCE(NULLIF(m.holders_name, ''), m.acc_no) AS member_name,
-                COALESCE(NULLIF($3::text, ''), m.tel1) AS tel1
+        `SELECT m.acc_no AS member_no, m.email_add AS email,
+                COALESCE(NULLIF(m.holders_name, ''), m.acc_no) AS member_name, m.tel1
          FROM pb_share_register m
-         WHERE m.acc_no = $1`,
-        [memberNo, requestedEmail, requestedMobile]
+         WHERE upper(trim(m.acc_no)) = $1
+         LIMIT 2`,
+        [memberNo]
       );
+      if (memberResult.rowCount !== 1 || !emailMatches(requestedEmail, memberResult.rows[0].email) || !phoneMatches(requestedMobile, memberResult.rows[0].tel1)) {
+        return res.status(400).json({ message: 'Your details do not match the registered contacts. Please contact the SACCO office.' });
+      }
     } else {
+      if (requestedEmail || requestedMobile) return res.status(400).json({ message: 'Request a password reset using your member number only.' });
       memberResult = await dbPool.query(
         `SELECT u.member_no,
                 COALESCE(NULLIF(m.email_add, ''), NULLIF(u.email, '')) AS email,
@@ -2076,7 +2524,7 @@ app.post('/api/v1/auth/registerOtp', async (req, res) => {
     }
 
     const member = memberResult.rows[0];
-    const smsPhoneNumber = normalizePhoneNumber(requestedMobile || member.tel1);
+    const smsPhoneNumber = normalizePhoneNumber(member.tel1);
     if (!member.email) {
       return res.status(400).json({ message: 'No email address is registered for this member account.' });
     }
@@ -2169,7 +2617,7 @@ app.post('/api/v1/auth/registerOtp', async (req, res) => {
 // ============================================
 // LOCAL ENDPOINT: INSTANT LOAN APPLICATION
 // ============================================
-app.post('/api/v1/loan/apply', async (req, res) => {
+app.post('/api/v1/loan/apply', requireVerifiedProxyAuth, async (req, res) => {
   const {
     memberNo,
     memberName,
@@ -2194,6 +2642,7 @@ app.post('/api/v1/loan/apply', async (req, res) => {
     : { totalInterest: 0, totalAmount: 0, monthlyRepayment: 0, roundingAdjustment: 0 };
   const totalInterest = calculation.totalInterest;
   const total = calculation.totalAmount;
+  const effectiveCharge = Math.max(0, total - amount);
   const repayment = calculation.monthlyRepayment;
   const normalizedMemberNo = String(memberNo || '').trim();
   const rawPayMode = String(wstation || payMode || 'N/A').trim() || 'N/A';
@@ -2205,6 +2654,9 @@ app.post('/api/v1/loan/apply', async (req, res) => {
   if (!normalizedMemberNo) {
     return res.status(400).json({ message: 'Member number is required.' });
   }
+  if (normalizedMemberNo !== req.auth.memberNo) {
+    return res.status(403).json({ success: false, message: 'You can only apply for an Instant Loan on your own account.' });
+  }
 
   if (!amount || amount <= 0 || !Number.isInteger(period) || period < 1 || period > 6) {
     return res.status(400).json({ message: 'Enter a valid loan amount and a repayment period from 1 to 6 months.' });
@@ -2212,6 +2664,11 @@ app.post('/api/v1/loan/apply', async (req, res) => {
 
   if (amount < 1000) {
     return res.status(400).json({ message: 'The minimum instant loan amount is KES 1,000.' });
+  }
+
+  const b2cConfig = getB2CConfig();
+  if (!b2cConfig.enabled) {
+    return res.status(503).json({ success: false, message: 'Instant Loan disbursement is not configured. Please contact the Sacco office.', code: 'MPESA_B2C_NOT_CONFIGURED' });
   }
 
   const client = await dbPool.connect();
@@ -2230,7 +2687,8 @@ app.post('/api/v1/loan/apply', async (req, res) => {
               date AS member_since,
               COALESCE(loan_blacklisted, false) AS loan_blacklisted
        FROM pb_share_register
-       WHERE acc_no = $1`,
+       WHERE acc_no = $1
+       FOR UPDATE`,
       [normalizedMemberNo]
     );
 
@@ -2250,11 +2708,17 @@ app.post('/api/v1/loan/apply', async (req, res) => {
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
-    if (amount > instantLoanCap) {
+    const sharedFacility = calculateSharedInstantFacility(
+      await getEmergencyAdvanceEligibility(client, normalizedMemberNo)
+    );
+    const availableInstantLimit = Math.min(instantLoanCap, sharedFacility.availableLimit);
+
+    if (amount > availableInstantLimit) {
       await client.query('ROLLBACK');
       return res.status(400).json({
-        message: `Instant loans are currently capped at KES ${formatKES(instantLoanCap)}. For higher loan amounts, please contact the Sacco office for guidance on other loan products.`,
-        code: 'INSTANT_LOAN_CAP_EXCEEDED',
+        message: `Your available Instant Loan limit is KES ${formatKES(availableInstantLimit)}. The combined Instant Loan and Emergency Advance limit is 30% of your savings, capped at KES ${formatKES(instantLoanCap)}, less any active or pending balance.`,
+        code: 'INSTANT_FACILITY_LIMIT_EXCEEDED',
+        eligibility: { ...sharedFacility, availableInstantLimit, requestedAmount: amount },
       });
     }
 
@@ -2345,6 +2809,13 @@ app.post('/api/v1/loan/apply', async (req, res) => {
       });
     }
 
+    const configuredTestPhone = process.env.MPESA_ENV !== 'production' ? process.env.MPESA_B2C_TEST_PHONE : '';
+    const phoneNumber = normalizePhoneNumber(configuredTestPhone || member.tel1);
+    if (!/^254\d{9}$/.test(phoneNumber)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, message: 'A valid M-Pesa phone number is required for disbursement.' });
+    }
+
     const existingPendingResult = await client.query(
       `SELECT loan_no
        FROM pb_saccoloan
@@ -2359,7 +2830,7 @@ app.post('/api/v1/loan/apply', async (req, res) => {
     if (existingPendingResult.rows.length > 0) {
       await client.query('ROLLBACK');
       return res.status(409).json({
-        message: `You already have a pending instant loan application (${existingPendingResult.rows[0].loan_no}). Please wait for approval before applying again.`,
+        message: `You already have a pending Instant Loan disbursement (${existingPendingResult.rows[0].loan_no}). Please wait for M-Pesa confirmation before applying again.`,
         loanNo: existingPendingResult.rows[0].loan_no,
       });
     }
@@ -2437,29 +2908,49 @@ app.post('/api/v1/loan/apply', async (req, res) => {
     );
     const loanNo = finalLoanResult.rows[0].loan_no;
 
+    const requestConversationId = `${b2cConfig.shortcode}_${normalizedMemberNo}_${loanNo}_${Date.now()}`.replace(/[^A-Za-z0-9_-]/g, '_');
+    const b2cResponse = await initiateB2CPayment({
+      originatorConversationId: requestConversationId,
+      phoneNo: phoneNumber,
+      amount,
+      remarks: `Instant Loan ${loanNo}`,
+      occasion: normalizedMemberNo,
+    });
+    const originatorConversationId = b2cResponse.OriginatorConversationID || requestConversationId;
+    const conversationId = b2cResponse.ConversationID || null;
+    const responseCode = b2cResponse.ResponseCode ?? null;
+    const responseDescription = b2cResponse.ResponseDescription || b2cResponse.ResponseMessage || null;
+
+    await client.query(
+      `INSERT INTO pb_mpesa_b2c_transactions (
+         originator_conversation_id, conversation_id, loan_no, member_no, phone_no,
+         amount, period_days, period_months, product_type, charge, total_repayable,
+         status, response_code, response_desc, request_raw
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'instant_loan',$9,$10,$11,$12,$13,$14)`,
+      [originatorConversationId, conversationId, loanNo, normalizedMemberNo, phoneNumber,
+        amount, period * 30, period, effectiveCharge, total,
+        String(responseCode) === '0' ? 'pending' : 'failed', responseCode, responseDescription, JSON.stringify(b2cResponse)]
+    );
+
+    if (String(responseCode) !== '0') {
+      await client.query(
+        `DELETE FROM pb_saccoloan WHERE id = $1 AND mem_no = $2 AND COALESCE(processed, false) = false`,
+        [newLoanId, normalizedMemberNo]
+      );
+      await client.query('COMMIT');
+      return res.status(502).json({ success: false, message: 'M-Pesa could not accept the Instant Loan disbursement request. No loan was issued. Please try later or contact the Sacco office.', code: 'B2C_REQUEST_REJECTED' });
+    }
+
     await client.query('COMMIT');
 
-    setImmediate(() => {
-      sendLoanApplicationEmails({
-        memberNo: normalizedMemberNo,
-        memberName: applicantName,
-        loanNo,
-        amount,
-        period,
-        repayment,
-        total,
-        payMode: normalizedPayMode,
-        exp: paymentSplit.exp,
-        pincome: paymentSplit.pincome,
-        applicationMode: INSTANT_LOAN_APPLICATION_MODE,
-      });
-    });
-
-    return res.status(201).json({
+    return res.status(202).json({
       success: true,
       loanNo,
       loanNumber: loanNo,
-      message: 'Instant loan application registered successfully.',
+      originatorConversationId,
+      conversationId,
+      message: 'Instant Loan request accepted. M-Pesa disbursement confirmation is pending.',
+      calculation: { principal: amount, charge: effectiveCharge, total, periodMonths: period, monthlyRepayment: repayment, roundingAdjustment: calculation.roundingAdjustment },
     });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
@@ -2596,12 +3087,71 @@ async function getEmergencyAdvanceEligibility(client, memberNo) {
                  FROM pb_saccoloan
                  WHERE mem_no = $1
                    AND upper(coalesce(lpurpose, '')) = $2
-                   AND COALESCE(processed, false) = false), 0) AS pending_advances`,
+                    AND COALESCE(processed, false) = false), 0) AS pending_advances,
+       COALESCE((SELECT SUM(amount)
+                 FROM pb_saccoloan
+                 WHERE mem_no = $1
+                   AND upper(coalesce(lpurpose, '')) = $2
+                   AND COALESCE(processed, false) = false), 0) AS pending_advance_amount,
+       COALESCE((SELECT SUM(outstanding)
+                 FROM (
+                   SELECT SUM(COALESCE(d.balance, 0) - COALESCE(d.credit_bal, 0)) AS outstanding
+                   FROM ac_debtors d
+                   JOIN pb_saccoloan l ON l.mem_no = d.account_no AND l.loan_no = d.invoice_no
+                   WHERE d.account_no = $1
+                     AND upper(coalesce(l.lpurpose, d.item, '')) = 'METRO SACCO INSTANT LOAN'
+                   GROUP BY d.invoice_no
+                   HAVING SUM(COALESCE(d.balance, 0) - COALESCE(d.credit_bal, 0)) > 0
+                 ) active_instant), 0) AS active_instant_balance,
+       COALESCE((SELECT SUM(amount)
+                 FROM pb_saccoloan
+                 WHERE mem_no = $1
+                   AND upper(coalesce(lpurpose, '')) = 'METRO SACCO INSTANT LOAN'
+                   AND COALESCE(processed, false) = false), 0) AS pending_instant_amount,
+       COALESCE((SELECT COUNT(*)
+                 FROM pb_saccoloan
+                 WHERE mem_no = $1
+                   AND upper(coalesce(lpurpose, '')) = 'METRO SACCO INSTANT LOAN'
+                   AND COALESCE(processed, false) = false), 0) AS pending_instant_count`,
     [memberNo, EMERGENCY_ADVANCE_PURPOSE]
   );
 
   return result.rows[0] || {};
 }
+
+app.get('/api/v1/loan/eligibility', requireVerifiedProxyAuth, async (req, res) => {
+  const memberNo = req.auth.memberNo;
+  try {
+    const rawEligibility = await getEmergencyAdvanceEligibility(dbPool, memberNo);
+    const sharedFacility = calculateSharedInstantFacility(rawEligibility);
+    const savingsBasedAdvanceLimit = Math.floor(sharedFacility.savingsBalance * (EMERGENCY_ADVANCE_LIMIT_SAVINGS_RATE / 100));
+    const activeAdvanceBalance = Number(rawEligibility.active_advance_balance || 0);
+    const pendingAdvanceCount = Number(rawEligibility.pending_advances || 0);
+    const pendingInstantCount = Number(rawEligibility.pending_instant_count || 0);
+    const activeInstantBalance = Number(rawEligibility.active_instant_balance || 0);
+    const emergencyAdvanceLimit = activeAdvanceBalance > 0 || pendingAdvanceCount > 0
+      ? 0
+      : Math.min(EMERGENCY_ADVANCE_MAX_AMOUNT, savingsBasedAdvanceLimit, sharedFacility.availableLimit);
+    const instantLoanLimit = activeInstantBalance > 0 || pendingInstantCount > 0
+      ? 0
+      : sharedFacility.availableLimit;
+    return res.json({
+      success: true,
+      memberNo,
+      savingsBalance: sharedFacility.savingsBalance,
+      combinedLimit: sharedFacility.combinedLimit,
+      combinedOutstanding: sharedFacility.combinedOutstanding,
+      combinedPending: sharedFacility.combinedPending,
+      availableCombinedLimit: sharedFacility.availableLimit,
+      instantLoanLimit,
+      emergencyAdvanceLimit,
+      currency: 'KES',
+    });
+  } catch (error) {
+    console.error(`Loan eligibility lookup failed for ${memberNo}:`, error.message);
+    return res.status(500).json({ success: false, message: 'Unable to calculate your available loan amount right now.' });
+  }
+});
 
 app.post('/api/v1/emergency-advance/quote', requireVerifiedProxyAuth, async (req, res) => {
   const memberNo = normalizeAuthMemberNo(req.body?.memberNo);
@@ -2625,15 +3175,16 @@ app.post('/api/v1/emergency-advance/quote', requireVerifiedProxyAuth, async (req
   }
 
   const eligibility = await getEmergencyAdvanceEligibility(dbPool, memberNo);
-  const savingsBalance = Number(eligibility.savings_balance || 0);
+  const sharedFacility = calculateSharedInstantFacility(eligibility);
+  const savingsBalance = sharedFacility.savingsBalance;
   const savingsBasedLimit = Math.max(0, Math.floor(savingsBalance * (EMERGENCY_ADVANCE_LIMIT_SAVINGS_RATE / 100)));
-  const eligibleLimit = Math.min(EMERGENCY_ADVANCE_MAX_AMOUNT, savingsBasedLimit);
+  const eligibleLimit = Math.min(EMERGENCY_ADVANCE_MAX_AMOUNT, savingsBasedLimit, sharedFacility.availableLimit);
 
   if (amount > eligibleLimit) {
     return res.status(403).json({
       success: false,
-      message: `Your Emergency Advance limit is KES ${eligibleLimit.toLocaleString('en-KE')}, based on 10% of your savings balance.`,
-      eligibility: { savingsBalance, eligibleLimit },
+      message: `Your available Emergency Advance limit is KES ${eligibleLimit.toLocaleString('en-KE')}. The combined Instant Loan and Emergency Advance limit is KES ${sharedFacility.combinedLimit.toLocaleString('en-KE')}, based on 30% of savings, capped at KES ${INSTANT_LOAN_MAX_AMOUNT.toLocaleString('en-KE')}.`,
+      eligibility: { ...sharedFacility, savingsBasedAdvanceLimit: Math.min(EMERGENCY_ADVANCE_MAX_AMOUNT, savingsBasedLimit), eligibleLimit },
     });
   }
 
@@ -2649,7 +3200,7 @@ app.post('/api/v1/emergency-advance/quote', requireVerifiedProxyAuth, async (req
     monthlyRate: EMERGENCY_ADVANCE_MONTHLY_RATE,
     minimumAmount: EMERGENCY_ADVANCE_MIN_AMOUNT,
     minimumCharge: EMERGENCY_ADVANCE_MIN_CHARGE,
-    eligibility: { savingsBalance, savingsBasedLimit, eligibleLimit },
+    eligibility: { ...sharedFacility, savingsBasedAdvanceLimit: Math.min(EMERGENCY_ADVANCE_MAX_AMOUNT, savingsBasedLimit), eligibleLimit },
     calculation,
     dueDate: dueDate.toISOString(),
     b2cConfigured: getB2CConfig().enabled,
@@ -2693,7 +3244,8 @@ app.post('/api/v1/emergency-advance/apply', requireVerifiedProxyAuth, async (req
       `SELECT acc_no, holders_name, id_no, email_add, tel1, postal_address, postal_code, mem_category,
               COALESCE(loan_blacklisted, false) AS loan_blacklisted
        FROM pb_share_register
-       WHERE upper(trim(acc_no)) = $1`,
+       WHERE upper(trim(acc_no)) = $1
+       FOR UPDATE`,
       [memberNo]
     );
 
@@ -2718,18 +3270,19 @@ app.post('/api/v1/emergency-advance/apply', requireVerifiedProxyAuth, async (req
     }
 
     const eligibility = await getEmergencyAdvanceEligibility(client, memberNo);
-    const savingsBalance = Number(eligibility.savings_balance || 0);
+    const sharedFacility = calculateSharedInstantFacility(eligibility);
+    const savingsBalance = sharedFacility.savingsBalance;
     const activeAdvanceBalance = Number(eligibility.active_advance_balance || 0);
     const pendingAdvances = Number(eligibility.pending_advances || 0);
     const savingsBasedLimit = Math.max(0, Math.floor(savingsBalance * (EMERGENCY_ADVANCE_LIMIT_SAVINGS_RATE / 100)));
-    const eligibleLimit = Math.min(EMERGENCY_ADVANCE_MAX_AMOUNT, savingsBasedLimit);
+    const eligibleLimit = Math.min(EMERGENCY_ADVANCE_MAX_AMOUNT, savingsBasedLimit, sharedFacility.availableLimit);
 
     if (activeAdvanceBalance > 0 || pendingAdvances > 0) {
       await client.query('ROLLBACK');
       return res.status(409).json({
         success: false,
         message: 'You already have an active or pending Emergency Advance. Please clear it before applying for another one.',
-        eligibility: { activeAdvanceBalance, pendingAdvances },
+        eligibility: { ...sharedFacility, pendingAdvances },
       });
     }
 
@@ -2738,8 +3291,8 @@ app.post('/api/v1/emergency-advance/apply', requireVerifiedProxyAuth, async (req
       return res.status(403).json({
         success: false,
         code: 'EMERGENCY_ADVANCE_LIMIT_EXCEEDED',
-        message: `The amount entered is above your current Emergency Advance limit. Based on 10% of your savings balance, you can apply for up to KES ${eligibleLimit.toLocaleString('en-KE')}. Reduce the amount and try again. If you believe your savings balance is incorrect, please contact the Sacco office.`,
-        eligibility: { savingsBalance, savingsBasedLimit, eligibleLimit, requestedAmount: amount },
+        message: `The amount entered is above your available Emergency Advance limit of KES ${eligibleLimit.toLocaleString('en-KE')}. Your combined Instant Loan and Emergency Advance limit is KES ${sharedFacility.combinedLimit.toLocaleString('en-KE')}, based on 30% of savings, capped at KES ${INSTANT_LOAN_MAX_AMOUNT.toLocaleString('en-KE')}.`,
+        eligibility: { ...sharedFacility, savingsBasedAdvanceLimit: Math.min(EMERGENCY_ADVANCE_MAX_AMOUNT, savingsBasedLimit), eligibleLimit, requestedAmount: amount },
       });
     }
 
@@ -2854,26 +3407,30 @@ function extractB2CResultParameters(parameters) {
   return map;
 }
 
-function getFriendlyB2CResultMessage(resultCode, resultDesc) {
+function getFriendlyB2CResultMessage(resultCode, resultDesc, productType = 'emergency_advance') {
+  const productName = productType === 'instant_loan' ? 'Instant Loan' : 'Emergency Advance';
   if (resultCode === null || resultCode === undefined || resultCode === '') {
     return 'Payment confirmation is still pending. Please do not submit another request.';
   }
   const code = Number(resultCode);
-  if (code === 0) return 'Emergency Advance disbursed successfully.';
+  if (code === 0) return 'Disbursement completed successfully.';
   if (code === 2040) {
-    return 'M-Pesa could not disburse this Emergency Advance to the registered number using the current B2C setup. Please contact the Sacco office.';
+    return `M-Pesa could not disburse this ${productName} to the registered number using the current B2C setup. Please contact the Sacco office.`;
   }
   if (code === 8006) {
-    return 'M-Pesa could not disburse this Emergency Advance because the B2C security credential is locked. Please contact the Sacco office.';
+    return `M-Pesa could not disburse this ${productName} because the B2C security credential is locked. Please contact the Sacco office.`;
   }
   if (/insufficient/i.test(String(resultDesc || ''))) {
-    return 'M-Pesa could not disburse this Emergency Advance because the payout account has insufficient funds.';
+    return `M-Pesa could not disburse this ${productName} because the payout account has insufficient funds.`;
   }
-  return 'M-Pesa could not complete the Emergency Advance disbursement. Please try again later or contact the Sacco office.';
+  return `M-Pesa could not complete the ${productName} disbursement. Please try again later or contact the Sacco office.`;
 }
 
 async function postEmergencyAdvanceB2CResult(client, txn, resultCode, resultDesc, transactionId, resultRaw) {
   let receiptEmailTransactionId = null;
+  const productType = txn.product_type || 'emergency_advance';
+  const productPurpose = productType === 'instant_loan' ? 'METRO SACCO INSTANT LOAN' : EMERGENCY_ADVANCE_PURPOSE;
+  const productName = productType === 'instant_loan' ? 'Instant Loan' : 'Emergency Advance';
 
   if (resultCode === 0) {
     const memberResult = await client.query(
@@ -2920,9 +3477,9 @@ async function postEmergencyAdvanceB2CResult(client, txn, resultCode, resultDesc
       [
         EMERGENCY_ADVANCE_DEBTOR_CODE,
         memberGroup,
-        EMERGENCY_ADVANCE_PURPOSE,
+        productPurpose,
         memberName,
-        'Emergency Advance loan',
+        `${productName} loan`,
         txn.member_no,
         voucherNo,
         mpesaReference,
@@ -2940,15 +3497,16 @@ async function postEmergencyAdvanceB2CResult(client, txn, resultCode, resultDesc
            date, invoice_no, description, approved, paid, user_name,
            balance, credit_bal, trans_date
          )
-         VALUES ($1, $2, $3, $4, 'Instant Advance Interest', $5, '',
-                 $6, '12.00', $7, 'Interest', $8, 0,
-                 now(), $9, 'Debtors', false, false, $10,
+         VALUES ($1, $2, $3, $4, $5, $6, '',
+                 $7, '12.00', $8, 'Interest', $9, 0,
+                 now(), $10, 'Debtors', false, false, $11,
                  $8, 0, now())`,
         [
           EMERGENCY_ADVANCE_DEBTOR_CODE,
           memberGroup,
-          EMERGENCY_ADVANCE_PURPOSE,
+          productPurpose,
           memberName,
+          `${productName} Interest`,
           txn.member_no,
           mpesaReference,
           voucherNo,
@@ -2971,7 +3529,7 @@ async function postEmergencyAdvanceB2CResult(client, txn, resultCode, resultDesc
                  false, false, $11, now())`,
         [
           EMERGENCY_ADVANCE_INTEREST_CODE,
-          EMERGENCY_ADVANCE_PURPOSE,
+          productPurpose,
           txn.member_no,
           memberName,
           interestReferenceNo,
@@ -3000,7 +3558,7 @@ async function postEmergencyAdvanceB2CResult(client, txn, resultCode, resultDesc
                $11, 'Cashier', '', now(), false, false)`,
       [
         EMERGENCY_ADVANCE_DEBTOR_CODE,
-        EMERGENCY_ADVANCE_PURPOSE,
+        productPurpose,
         memberName,
         voucherNo,
         memberGroup,
@@ -3056,7 +3614,7 @@ async function postEmergencyAdvanceB2CResult(client, txn, resultCode, resultDesc
            WHERE d.account_no = l.mem_no
              AND d.invoice_no = l.loan_no
          )`,
-      [txn.loan_no, txn.member_no, EMERGENCY_ADVANCE_PURPOSE]
+      [txn.loan_no, txn.member_no, productPurpose]
     );
   }
 
@@ -3071,7 +3629,7 @@ async function reconcileB2CTransactionFromProviderLog(conversationId, memberNo) 
     await client.query('BEGIN');
     const txnResult = await client.query(
       `SELECT id, originator_conversation_id, conversation_id, loan_no, member_no,
-              amount, charge, total_repayable, status, ledger_posted
+              amount, charge, total_repayable, status, ledger_posted, product_type
        FROM pb_mpesa_b2c_transactions
        WHERE (originator_conversation_id = $1 OR conversation_id = $1)
          AND member_no = $2
@@ -3146,7 +3704,7 @@ app.get('/api/v1/mpesa/b2c/status/:conversationId', requireVerifiedProxyAuth, as
     await reconcileB2CTransactionFromProviderLog(conversationId, req.auth.memberNo);
 
     const result = await dbPool.query(
-      `SELECT loan_no, member_no, phone_no, amount, period_days, charge, total_repayable,
+      `SELECT loan_no, member_no, phone_no, amount, period_days, period_months, product_type, charge, total_repayable,
               status, result_code, result_desc, transaction_id, ledger_posted,
               ledger_posted_at, receipt_emailed, created_at, updated_at
        FROM pb_mpesa_b2c_transactions
@@ -3168,13 +3726,15 @@ app.get('/api/v1/mpesa/b2c/status/:conversationId', requireVerifiedProxyAuth, as
       memberNo: txn.member_no,
       phoneNo: txn.phone_no,
       amount: Number(txn.amount || 0),
+      productType: txn.product_type || 'emergency_advance',
       periodDays: Number(txn.period_days || 0),
+      periodMonths: txn.period_months == null ? null : Number(txn.period_months),
       charge: Number(txn.charge || 0),
       totalRepayable: Number(txn.total_repayable || 0),
       status: txn.status,
       message: txn.status === 'timeout'
         ? 'Payment confirmation is delayed. Contact the Sacco office before making another request.'
-        : getFriendlyB2CResultMessage(txn.result_code, txn.result_desc),
+        : getFriendlyB2CResultMessage(txn.result_code, txn.result_desc, txn.product_type || 'emergency_advance'),
       resultCode: txn.result_code,
       resultDesc: txn.result_desc,
       mpesaReceiptNo: txn.transaction_id,
@@ -3184,7 +3744,7 @@ app.get('/api/v1/mpesa/b2c/status/:conversationId', requireVerifiedProxyAuth, as
     });
   } catch (error) {
     console.error('B2C status lookup failed:', error.message);
-    return res.status(500).json({ success: false, message: 'Unable to check Emergency Advance status right now.' });
+    return res.status(500).json({ success: false, message: 'Unable to check disbursement status right now.' });
   }
 });
 
@@ -3219,7 +3779,7 @@ app.post('/api/v1/mpesa/b2c/result', async (req, res) => {
            updated_at = now()
        WHERE (originator_conversation_id = $1 OR conversation_id = $2)
          AND ledger_posted = false
-       RETURNING id, loan_no, member_no, amount, charge, total_repayable`,
+       RETURNING id, loan_no, member_no, amount, charge, total_repayable, product_type`,
       [
         originatorConversationId,
         conversationId,
@@ -3231,7 +3791,13 @@ app.post('/api/v1/mpesa/b2c/result', async (req, res) => {
       ]
     );
 
-    const txn = updateResult.rows[0];
+    let txn = updateResult.rows[0];
+    if (txn) {
+      receiptEmailTransactionId = await postEmergencyAdvanceB2CResult(
+        client, txn, resultCode, result.ResultDesc || null, transactionId, JSON.stringify(req.body)
+      );
+      txn = null; // The shared posting function handled both success and failure.
+    }
     if (txn && resultCode === 0) {
       const memberResult = await client.query(
         `SELECT holders_name, mem_category
@@ -3996,14 +4562,6 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
     return res.status(400).json({ success: false, message: 'The minimum instant loan amount is KES 1,000.' });
   }
 
-  if (amount > instantLoanCap) {
-    return res.status(400).json({
-      success: false,
-      message: `Instant loans are currently capped at KES ${formatKES(instantLoanCap)}. For higher loan amounts, please contact the Sacco office for guidance on other loan products.`,
-      code: 'INSTANT_LOAN_CAP_EXCEEDED',
-    });
-  }
-
   if (!paymentSplit.valid) {
     return res.status(400).json({
       success: false,
@@ -4028,6 +4586,19 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
     }
 
     const member = memberResult.rows[0];
+    const sharedFacility = calculateSharedInstantFacility(
+      await getEmergencyAdvanceEligibility(dbPool, normalizedMemberNo)
+    );
+    const availableInstantLimit = Math.min(instantLoanCap, sharedFacility.availableLimit);
+    if (amount > availableInstantLimit) {
+      return res.status(400).json({
+        success: false,
+        message: `Your available Instant Loan limit is KES ${formatKES(availableInstantLimit)}. The combined Instant Loan and Emergency Advance limit is 30% of your savings, capped at KES ${formatKES(instantLoanCap)}, less any active or pending balance.`,
+        code: 'INSTANT_FACILITY_LIMIT_EXCEEDED',
+        eligibility: { ...sharedFacility, availableInstantLimit, requestedAmount: amount },
+      });
+    }
+
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
@@ -4131,8 +4702,8 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
     }
 
     return res.json({
-      success: true,
-      dryRun: true,
+        success: true,
+        dryRun: true,
       message: 'Instant loan dry run passed. No loan was created.',
       memberNo: normalizedMemberNo,
       memberName: member.holders_name,
@@ -4158,6 +4729,8 @@ app.post('/api/v1/loan/dry-run', async (req, res) => {
         sharesLedgerBalance,
         shareCapitalBasedLimit,
         activeInstantBalance,
+        ...sharedFacility,
+        availableInstantLimit,
       },
     });
   } catch (error) {

@@ -10,8 +10,10 @@ function loadHandler(route, dbPool) {
   const start = source.indexOf(`app.post('${route}',`);
   assert.ok(start >= 0);
   const end = source.indexOf('\n});', start) + 4;
+  const postingStart = source.indexOf('async function postEmergencyAdvanceB2CResult(');
+  const postingEnd = source.indexOf('\nasync function reconcileB2CTransactionFromProviderLog', postingStart);
   let handler;
-  vm.runInNewContext(source.slice(start, end), {
+  vm.runInNewContext(`${source.slice(postingStart, postingEnd)}\n${source.slice(start, end)}`, {
     app: { post: (_, fn) => { handler = fn; } },
     dbPool,
     process: { env: { MPESA_B2C_SHORTCODE: '3011803' } },
@@ -138,18 +140,43 @@ test('B2C success posts principal, interest and cashbook with correct loan refer
   }) });
   assert.equal(response.code, 200);
   const principal = queries.find(q => q.sql.includes('INSERT INTO ac_debtors') && q.sql.includes("'Payments'"));
-  const interest = queries.find(q => q.sql.includes('INSERT INTO ac_debtors') && q.sql.includes('Instant Advance Interest'));
+  const interest = queries.find(q => q.sql.includes('INSERT INTO ac_debtors') && q.sql.includes("'Interest', $9, 0"));
   const ledger = queries.find(q => q.sql.includes('INSERT INTO ac_ledger'));
   const cashbook = queries.find(q => q.sql.includes('INSERT INTO ac_cash_book'));
   assert.equal(principal.values[8], '5000');
   assert.equal(principal.values[9], 'TEST/2026');
   assert.equal(principal.values[6], 'VCE-TEST');
   assert.equal(principal.values[7], 'TEST-RECEIPT');
-  assert.match(interest.sql, /'Interest', \$8, 0/);
-  assert.match(interest.sql, /now\(\), \$9, 'Debtors'/);
-  assert.equal(interest.values[7], '117');
-  assert.equal(interest.values[8], 'TEST/2026');
+  assert.match(interest.sql, /'Interest', \$9, 0/);
+  assert.match(interest.sql, /now\(\), \$10, 'Debtors'/);
+  assert.equal(interest.values[8], '117');
+  assert.equal(interest.values[9], 'TEST/2026');
   assert.equal(ledger.values[9], '117');
   assert.equal(cashbook.values[9], '5000');
   assert.equal(queries.at(-1).sql, 'COMMIT');
+});
+
+test('Instant Loan B2C success posts to the Instant Loan purpose using shared accounting flow', async () => {
+  const queries = [];
+  const response = await invoke('/api/v1/mpesa/b2c/result', { connect: async () => ({
+    query: async (sql, values) => {
+      queries.push({ sql, values });
+      if (sql.includes('RETURNING id')) return { rows: [{
+        id: 2, loan_no: 'IL/2026', member_no: 'TEST', amount: '5000', charge: '117',
+        total_repayable: '5117', product_type: 'instant_loan',
+      }] };
+      if (sql.includes('SELECT holders_name')) return { rows: [{ holders_name: 'Test Member' }] };
+      return { rows: [] };
+    },
+    release() {},
+  }) });
+  assert.equal(response.code, 200);
+  const principal = queries.find(q => q.sql.includes('INSERT INTO ac_debtors') && q.sql.includes("'Payments'"));
+  const interest = queries.find(q => q.sql.includes('INSERT INTO ac_debtors') && q.sql.includes("'Interest', $9, 0"));
+  const cashbook = queries.find(q => q.sql.includes('INSERT INTO ac_cash_book'));
+  assert.equal(principal.values[2], 'METRO SACCO INSTANT LOAN');
+  assert.equal(principal.values[4], 'Instant Loan loan');
+  assert.equal(interest.values[2], 'METRO SACCO INSTANT LOAN');
+  assert.equal(interest.values[4], 'Instant Loan Interest');
+  assert.equal(cashbook.values[1], 'METRO SACCO INSTANT LOAN');
 });

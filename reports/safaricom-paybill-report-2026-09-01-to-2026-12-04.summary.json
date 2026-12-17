@@ -1,0 +1,19 @@
+{
+  "startDate": "2026-09-01",
+  "endDate": "2026-12-04",
+  "generatedAt": "2026-12-04T06:00:36.695Z",
+  "successfulTransactions": 648,
+  "totalAmount": 4547978,
+  "totalsByPurpose": {
+    "outside_portal": 101,
+    "loan_repayment": 3618956,
+    "member_deposit": 745328,
+    "withdrawable_deposit": 183593
+  },
+  "countsByPortalMatch": {
+    "Outside portal / no portal match": 2,
+    "Provider success, portal pending": 11,
+    "Portal posted": 635
+  },
+  "reportPath": "C:\\Sacco-Portal\\reports\\safaricom-paybill-report-2026-09-01-to-2026-12-04.csv"
+}

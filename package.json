@@ -36,6 +36,8 @@
     "test": "react-scripts test",
     "eject": "react-scripts eject",
     "proxy-server": "node proxy-server.js",
+    "test:admin-access": "node --test lib/admin-rbac.test.js",
+    "migrate:sacco-admin": "node scripts/migrate-sacco-admin.js",
     "dev": "concurrently --kill-others-on-fail \"npm:proxy-server\" \"npm:start\""
   },
   "browserslist": {

@@ -28,6 +28,7 @@ const Login = ({ onLogin, onCreateAccount, onForgotPassword }) => {
     setLoading(true);
     localStorage.removeItem('authToken');
     localStorage.removeItem('proxyAuthToken');
+    localStorage.setItem('principalType', 'member');
     
     try {
       // Call through proxy server (NOT directly to live server)
@@ -49,6 +50,7 @@ const Login = ({ onLogin, onCreateAccount, onForgotPassword }) => {
       if (authResponse.ok) {
         // Store authentication data
         localStorage.setItem('memberNumber', memberNumber.trim());
+        localStorage.setItem('portalRole', String(authData.role || 'USER').trim().toUpperCase().replace(/[ -]+/g, '_'));
         localStorage.setItem('isAuthenticated', 'true');
         localStorage.setItem('loginTimestamp', String(Date.now()));
         
